@@ -125,10 +125,11 @@ Locally it only checks where a commit lands. Claude Code sets
 refuses commits on a protected branch and, after `start feature` or
 `start fix`, keeps the session's commits on the branch of its first commit,
 which mustn't already have a PR. Local sessions can share a folder, and one
-can switch the branch under another. Nothing else is checked locally: no
-status line, no ledger, no protected-files check. `CLAUDE.md`, the skills
-and the agents still guide Claude, and the `bin/rails db:*` commands that
-wipe data still ask first.
+can switch the branch under another between the check and the commit, so
+give each local session its own git worktree. Nothing else is checked
+locally: no status line, no ledger, no protected-files check. `CLAUDE.md`,
+the skills and the agents still guide Claude, and the `bin/rails db:*`
+commands that wipe data still ask first.
 
 In cloud sessions, `sync_main.sh` merges the latest `main` into the
 session's branch when it can do so cleanly, and `cloud_services.sh` starts
