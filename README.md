@@ -115,9 +115,10 @@ waiting for a reply.
 
 ## What the hooks enforce
 
-`.claude/hooks/flow_gate.rb` is wired up in `.claude/settings.json`. It runs in
-cloud sessions (Claude Code on the web) and keeps per-branch state in a
-git-ignored ledger.
+`.claude/hooks/flow_gate.rb` is the gate. `.claude/settings.json` runs it on
+each hook event through `flow_hook.sh`, which first checks the protected
+files. It runs in cloud sessions (Claude Code on the web) and keeps
+per-branch state in a git-ignored ledger.
 
 Locally it only checks where a commit lands. Claude Code sets
 `CLAUDE_CODE_REMOTE=true` only in cloud sessions; without it, the hook
@@ -222,6 +223,7 @@ instructions.
     .claude/agents/builder.md
     .claude/agents/reviewer.md
     .claude/hooks/flow_gate.rb      the gate
+    .claude/hooks/flow_hook.sh      runs the gate for each hook event
     .claude/hooks/flow_gate_test.rb
     .claude/hooks/sync_main.sh      keeps a cloud session's branch up with main
     .claude/hooks/cloud_services.sh starts Postgres and prepares the databases

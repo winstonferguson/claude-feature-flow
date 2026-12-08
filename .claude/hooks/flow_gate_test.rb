@@ -1041,7 +1041,7 @@ class FlowGateTest < Minitest::Test
 
   def test_post_tool_use_runs_for_bash_and_github_tools
     matcher = JSON.parse(File.read(File.join(SOURCE, "settings.json")))["hooks"]["PostToolUse"]
-                  .find { |entry| entry["hooks"].any? { _1["command"].include?("flow_gate.rb") } }["matcher"]
+                  .find { |entry| entry["hooks"].any? { _1["command"].include?("flow_hook.sh") } }["matcher"]
     %w[Agent Bash mcp__github__issue_write].each do |tool|
       assert_match(/\A(?:#{matcher})\z/, tool)
     end
@@ -1231,7 +1231,7 @@ class FlowGateTest < Minitest::Test
     settings = JSON.parse(File.read(File.join(SOURCE, "settings.json")))
     env = { "CLAUDE_PROJECT_DIR" => @repo, "CLAUDE_CODE_REMOTE" => "true" }
     events.flat_map do |event|
-      settings["hooks"].fetch(event).flat_map { _1["hooks"] }.select { _1["command"].include?("flow_gate.rb") }.map do |hook|
+      settings["hooks"].fetch(event).flat_map { _1["hooks"] }.select { _1["command"].include?("flow_hook.sh") }.map do |hook|
         input = JSON.generate({ "hook_event_name" => event })
         _, err, status = Open3.capture3(env, "sh", "-c", hook["command"], chdir: @repo, stdin_data: input)
         [status.exitstatus, err.strip]
@@ -1241,13 +1241,21 @@ class FlowGateTest < Minitest::Test
 
   # Commits the hooks, CLAUDE.md and a workflow, and pushes them to a new origin.
   def with_origin
+    commit_hooks
+    push_to_new_origin
+  end
+
+  def commit_hooks
     FileUtils.mkdir_p(File.join(@repo, ".claude/hooks"))
-    FileUtils.cp([SCRIPT, File.join(SOURCE, "hooks/sync_main.sh")], File.join(@repo, ".claude/hooks"))
+    FileUtils.cp([SCRIPT, File.join(SOURCE, "hooks/sync_main.sh"), File.join(SOURCE, "hooks/flow_hook.sh")], File.join(@repo, ".claude/hooks"))
     write("CLAUDE.md", "# Rules\n")
     write(".github/workflows/ci.yml", "on: push\n")
     write(".claude/hooks/cloud_services.sh", "touch \"$CLAUDE_PROJECT_DIR/.git/services-ran\"\n")
     git("add", "-A")
     git("commit", "--quiet", "-m", "Hooks")
+  end
+
+  def push_to_new_origin
     @origin = Dir.mktmpdir("flow-origin")
     Open3.capture2e("git", "init", "--quiet", "--bare", @origin)
     git("remote", "add", "origin", @origin)
@@ -1255,8 +1263,9 @@ class FlowGateTest < Minitest::Test
   end
 
   def test_hooks_refuse_to_run_when_protected_files_differ_from_main
+    commit_hooks
     assert_equal BLOCKED, run_hook_commands, "no origin"
-    with_origin
+    push_to_new_origin
     assert_equal [[0, ""]], run_hook_commands
 
     write(".claude/flow/ledgers/feature--other.json", "{}")
@@ -1346,7 +1355,7 @@ class FlowGateTest < Minitest::Test
   # What the flow-gate hook command for the event adds to the session's context.
   def session_told(event)
     settings = JSON.parse(File.read(File.join(SOURCE, "settings.json")))
-    hook = settings["hooks"].fetch(event).flat_map { _1["hooks"] }.find { _1["command"].include?("flow_gate.rb") }
+    hook = settings["hooks"].fetch(event).flat_map { _1["hooks"] }.find { _1["command"].include?("flow_hook.sh") }
     env = { "CLAUDE_PROJECT_DIR" => @repo, "CLAUDE_CODE_REMOTE" => "true" }
     out, = Open3.capture3(env, "sh", "-c", hook["command"], chdir: @repo,
                           stdin_data: JSON.generate({ "hook_event_name" => event }))
