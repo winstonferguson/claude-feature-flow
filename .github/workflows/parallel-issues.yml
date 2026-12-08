@@ -1,0 +1,29 @@
+name: Parallel issues
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  plan:
+    if: vars.MAINTAINER_LOGIN != ''
+    runs-on: ubuntu-latest
+    env:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Find issues that can run in parallel
+        run: |
+          claude -p "$(cat .github/prompts/parallel.md)" \
+            --allowedTools "Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh pr list:*),Bash(gh pr view:*),Read,Grep,Glob,Edit(//tmp/**)" \
+            --max-turns 60
+          cat /tmp/parallel.md >> "$GITHUB_STEP_SUMMARY"

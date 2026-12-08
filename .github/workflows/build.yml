@@ -1,0 +1,164 @@
+name: Build to draft
+
+# Builds an issue up to its draft PR when the maintainer labels it `ready`, held to
+# the flow gate as a cloud session is (.claude/hooks/flow_gate.rb). Agents
+# can't edit this file, so the checks on who added the label hold.
+on:
+  issues:
+    types: [ labeled ]
+
+permissions:
+  contents: read
+
+jobs:
+  refuse:
+    if: >-
+      vars.MAINTAINER_LOGIN != '' &&
+      github.event.label.name == 'ready' && github.event.sender.login != vars.MAINTAINER_LOGIN
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      ISSUE: ${{ github.event.issue.number }}
+    steps:
+      - name: Only the maintainer starts builds
+        run: |
+          gh issue edit "$ISSUE" -R "$GITHUB_REPOSITORY" --remove-label ready
+          gh issue comment "$ISSUE" -R "$GITHUB_REPOSITORY" --body "Only the maintainer starts builds, so \`ready\` was removed."
+
+  build:
+    if: >-
+      github.event.label.name == 'ready' &&
+      github.event.sender.login == vars.MAINTAINER_LOGIN &&
+      github.event.issue.state == 'open'
+    runs-on: ubuntu-latest
+
+    # One run per issue; issues build side by side.
+    concurrency:
+      group: build-${{ github.event.issue.number }}
+      cancel-in-progress: false
+
+    services:
+      postgres:
+        image: postgres:16 # Match your production database
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
+
+    env:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      # The agent account's token: its pushes start CI, and gh and the gate act as that account.
+      GH_TOKEN: ${{ secrets.AGENT_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      AGENT_LOGIN: ${{ vars.AGENT_LOGIN }}
+      MAINTAINER_LOGIN: ${{ vars.MAINTAINER_LOGIN }}
+      DB_HOST: localhost
+      ISSUE: ${{ github.event.issue.number }}
+      BRANCH: feature/issue-${{ github.event.issue.number }}
+
+    steps:
+      # First, so Finish never reads an old `needs-maintainer` as this run's questions.
+      - name: The maintainer answered by adding ready again
+        run: gh issue edit "$ISSUE" --remove-label needs-maintainer
+
+      - name: Install packages
+        # The system packages your app's tests need.
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev libvips
+
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.AGENT_TOKEN }}
+          fetch-depth: 0
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+
+      - name: Prepare the run
+        run: |
+          # setup-ruby installs gems in vendor/bundle; the gate's review fingerprint must not see them.
+          echo /vendor/bundle >> .git/info/exclude
+          git config user.name "$AGENT_LOGIN"
+          git config user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
+          git config push.autoSetupRemote true
+          # A branch an earlier run pushed carries on, with main's prompt and gate; otherwise a new one.
+          if git ls-remote --exit-code --heads origin "$BRANCH" >/dev/null; then
+            git switch "$BRANCH"
+            git merge --no-edit origin/main
+          else
+            git switch -c "$BRANCH"
+          fi
+          # `approve spec` counts only from the maintainer's own comment, posted after the latest
+          # run's questions that ask for it: a newer request, for a new data shape, needs a new one.
+          approved=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments" --paginate --slurp | jq -r --arg agent "$AGENT_LOGIN" --arg maintainer "$MAINTAINER_LOGIN" '
+            add // [] |
+            (map(select(.user.login == $agent and (.body | startswith("**Build questions**")) and (.body | test("approve spec"; "i"))))
+              | last | .created_at) as $asked |
+            .[] | select($asked != null and .user.login == $maintainer and .created_at > $asked and
+              (.body | split("\n")[0] | test("^\\s*approve spec\\s*$"; "i"))) | .id')
+          # The gate's ledger for this branch, as agents can't start flows. Nobody watches a run,
+          # so it takes bot review's mode: a push needs a ready review of HEAD, as a plain `git push`.
+          APPROVED="$approved" ruby -rjson -rfileutils -rtime -e '
+            branch = ENV.fetch("BRANCH")
+            path = ".claude/flow/ledgers/#{branch.gsub(/[^A-Za-z0-9_.-]/, "--")}.json"
+            approvals = ENV["APPROVED"].to_s.strip.empty? ? [] : [{ "name" => "spec", "at" => Time.now.utc.iso8601 }]
+            FileUtils.mkdir_p(File.dirname(path))
+            File.write(path, JSON.generate("feature" => "issue-#{ENV.fetch("ISSUE")}", "mode" => "bot review",
+              "branch" => branch, "issue" => ENV.fetch("ISSUE").to_i, "active" => true, "approvals" => approvals,
+              "verdicts" => [], "pending" => nil, "created_issues" => [], "reruns" => [], "log" => []))'
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Build to draft
+        timeout-minutes: 240
+        env:
+          CLAUDE_CODE_REMOTE: "true"
+        run: |
+          prompt="$(cat .github/prompts/build.md)"
+          claude -p "$prompt
+
+          Issue: https://github.com/$GITHUB_REPOSITORY/issues/$ISSUE
+          Branch: $BRANCH
+          Agent account: $AGENT_LOGIN
+          Maintainer: $MAINTAINER_LOGIN" \
+            --mcp-config "{\"mcpServers\":{\"github\":{\"type\":\"http\",\"url\":\"https://api.githubcopilot.com/mcp/\",\"headers\":{\"Authorization\":\"Bearer $GH_TOKEN\"}}}}" \
+            --allowedTools "Bash,Read,Edit,Write,Grep,Glob,Agent,mcp__github" \
+            --max-turns 300
+
+      # Decided here, while this issue's next build still waits for this job, so a later
+      # run can't change the answer. The prompt opens the PR only once every criterion is built.
+      - name: Check the build finished
+        id: check
+        run: |
+          pr=$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')
+          asked=$(gh issue view "$ISSUE" --json labels --jq '.labels[].name | select(. == "needs-maintainer")')
+          if [ -n "$pr$asked" ]; then echo finished=true >> "$GITHUB_OUTPUT"; fi
+
+    outputs:
+      finished: ${{ steps.check.outputs.finished }}
+
+  # Every ending removes `ready`. A build that didn't finish with a draft PR or questions
+  # says so. Its own job, so it runs even when the build job can't start its steps (a
+  # service that won't start, say).
+  finish:
+    needs: build
+    if: always() && needs.build.result != 'skipped'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.AGENT_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      ISSUE: ${{ github.event.issue.number }}
+      FINISHED: ${{ needs.build.outputs.finished }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Finish
+        run: |
+          gh issue edit "$ISSUE" --remove-label ready || true
+          if [ "$FINISHED" = true ]; then exit 0; fi
+          gh issue comment "$ISSUE" --body "The build run failed before opening a draft PR or asking questions: [log]($RUN_URL). \`ready\` was removed; add it again to retry."
