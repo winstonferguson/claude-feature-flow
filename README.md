@@ -140,7 +140,8 @@ not running services.
   refused, except to the session's scratchpad.
 - **Protected paths.** Agents can never write `.claude/`, `CLAUDE.md`,
   `.github/`, `.env*` or credentials. Every file, shell, agent and GitHub
-  tool call is blocked while those files differ from `main`.
+  tool call is blocked while `.claude/` (ledgers aside), `.github/` or
+  `CLAUDE.md` differ from `main`.
 - **Protected branches.** No commits on `main` and no pushes to it.
 - **Gated paths.** Migrations and ADRs can't be written until `approve spec`,
   and a commit waits while a shell has written one.

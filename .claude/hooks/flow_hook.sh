@@ -32,10 +32,14 @@ if [ "$CLAUDE_CODE_REMOTE" = true ] && ! protected_files_match_main; then
 fi
 
 # What the gate adds to the session's context, such as a merge of main.
+# sync_main.sh prints only when it merged, and a merge prepares the app, so a
+# session start prepares it here only when nothing was merged.
 case $event in
-  session-start) export FLOW_NOTE="$(bash "$hooks/sync_main.sh"; bash "$hooks/cloud_services.sh")" ;;
-  prompt) export FLOW_NOTE="$(bash "$hooks/sync_main.sh")" ;;
+  session-start | prompt) export FLOW_NOTE="$(bash "$hooks/sync_main.sh")" ;;
 esac
+if [ "$event" = session-start ] && [ -z "$FLOW_NOTE" ]; then
+  FLOW_NOTE="$(bash "$hooks/cloud_services.sh")"
+fi
 
 ruby "$hooks/flow_gate.rb"
 status=$?

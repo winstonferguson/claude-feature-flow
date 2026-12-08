@@ -1250,7 +1250,7 @@ class FlowGateTest < Minitest::Test
     FileUtils.cp([SCRIPT, File.join(SOURCE, "hooks/sync_main.sh"), File.join(SOURCE, "hooks/flow_hook.sh")], File.join(@repo, ".claude/hooks"))
     write("CLAUDE.md", "# Rules\n")
     write(".github/workflows/ci.yml", "on: push\n")
-    write(".claude/hooks/cloud_services.sh", "touch \"$CLAUDE_PROJECT_DIR/.git/services-ran\"\n")
+    write(".claude/hooks/cloud_services.sh", "echo ran >> \"$CLAUDE_PROJECT_DIR/.git/services-ran\"\n")
     git("add", "-A")
     git("commit", "--quiet", "-m", "Hooks")
   end
@@ -1374,6 +1374,7 @@ class FlowGateTest < Minitest::Test
       assert_includes context, "Flow: no flow", "#{event}: status line lost"
       assert_includes context, MERGED, event
       assert File.exist?(ran), "#{event}: app not prepared after the merge"
+      assert_equal 1, File.readlines(ran).size, "#{event}: app prepared more than once"
     end
 
     FileUtils.rm_f(ran)
