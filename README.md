@@ -119,26 +119,42 @@ waiting for a reply.
 cloud sessions (Claude Code on the web) and keeps per-branch state in a
 git-ignored ledger.
 
-Locally it does nothing. The hook exits at once unless `CLAUDE_CODE_REMOTE`
-is `true`, which Claude Code sets only in cloud sessions, and the
-protected-files check in `settings.json` is skipped too. So a local session
-gets no status line, keeps no ledger, refuses nothing, and treats the typed
-commands as ordinary text. `CLAUDE.md`, the skills and the agents still
-guide Claude, and the `bin/rails db:*` commands that wipe data still ask
-first.
+Locally it only checks where a commit lands. Claude Code sets
+`CLAUDE_CODE_REMOTE=true` only in cloud sessions; without it, the hook
+refuses commits on a protected branch and, after `start feature` or
+`start fix`, keeps the session's commits on the branch of its first commit,
+which mustn't already have a PR. Local sessions can share a folder, and one
+can switch the branch under another. Nothing else is checked locally: no
+status line, no ledger, no protected-files check. `CLAUDE.md`, the skills
+and the agents still guide Claude, and the `bin/rails db:*` commands that
+wipe data still ask first.
+
+In cloud sessions, `sync_main.sh` merges the latest `main` into the
+session's branch when it can do so cleanly, and `cloud_services.sh` starts
+Postgres and prepares the databases, since the cloud cache keeps files but
+not running services.
 
 - **No changes without a flow.** File writes are refused until the
-  maintainer starts a flow on the branch.
+  maintainer starts a flow on the branch. Writes outside the repo are
+  refused, except to the session's scratchpad.
 - **Protected paths.** Agents can never write `.claude/`, `CLAUDE.md`,
-  `.github/`, `.env*` or credentials. Every hook blocks if those files
-  differ from `main`.
+  `.github/`, `.env*` or credentials. Every file, shell, agent and GitHub
+  tool call is blocked while those files differ from `main`.
 - **Protected branches.** No commits on `main` and no pushes to it.
-- **Gated paths.** Migrations and ADRs can't be written until `approve spec`.
+- **Gated paths.** Migrations and ADRs can't be written until `approve spec`,
+  and a commit waits while a shell has written one.
 - **Roles.** The reviewer can't change files. Only the coordinator commits
   or writes to GitHub.
-- **GitHub writes.** Allowed: edit or comment on the flow's own issue,
-  create issues labelled `ai-agent`, open a draft PR, update it, and reply
-  on review threads. Merging and approving are always refused.
+- **GitHub writes.** Allowed: comment on any issue, edit the flow's own
+  issue and the issues it created, create issues labelled `ai-agent`, open
+  a draft PR, update it, reply on review threads, re-run the failed jobs of
+  the pushed commit once, and resolve a thread answered with the commit
+  that fixes it. Reads, including Actions logs, are allowed. Any other
+  write is refused, and merging and approving always are.
+- **`gh` in cloud sessions.** Cloud sessions have no GraphQL, which `gh pr`
+  and `gh issue` need. Agents write through the GitHub MCP tools, or through
+  the `gh api` calls the gate can read. Commands inside `$(…)` and
+  backticks are checked too.
 - **Ready.** A PR can leave draft only when a ready `full diff` verdict
   matches the content of the pushed commit.
 - **Denied commands.** Deploy and production tools are listed in
@@ -180,15 +196,16 @@ instructions.
    them by hand instead of overwriting.
 2. Edit `.claude/flow/config.json`: your protected branches, the paths
    agents never write, your deploy commands, and the paths that wait for
-   `approve spec`.
+   `approve spec`. `.claude/hooks/cloud_services.sh` starts Postgres and
+   runs `bin/rails db:prepare`; change it if your app needs other services.
 3. Fit the skills to your app. The `testing` skill names test helpers
    (`sign_in_as`, `assert_notice`) and CSS frameworks (daisyUI, Tailwind);
    swap in yours. Add standing instructions under "Maintainer's notes" in
    `CLAUDE.md`.
 4. Run `ruby .claude/hooks/flow_gate_test.rb`.
 5. Commit and push to `main`. While `.claude/`, `.github/` or `CLAUDE.md`
-   differ from `origin/main`, the hooks block every prompt and every file,
-   shell, agent and GitHub tool call, so the setup has to be on `main`
+   differ from `origin/main`, the hooks block every file, shell, agent and
+   GitHub tool call, so the setup has to be on `main`
    before a session starts.
 6. On GitHub, protect `main` (require a pull request and a review), and
    create an `ai-agent` label.
@@ -206,6 +223,8 @@ instructions.
     .claude/agents/reviewer.md
     .claude/hooks/flow_gate.rb      the gate
     .claude/hooks/flow_gate_test.rb
+    .claude/hooks/sync_main.sh      keeps a cloud session's branch up with main
+    .claude/hooks/cloud_services.sh starts Postgres and prepares the databases
     .claude/flow/config.json        protected paths, branches, denied commands
     .claude/settings.json           hook wiring
     examples/issue.md               an example issue

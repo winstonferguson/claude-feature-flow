@@ -108,7 +108,7 @@ Setup used across files lives in one helper, never copied into each file's `setu
 - While working, run the one test: `bin/rails test test/models/invite_test.rb:42`.
 - Then the file, then the whole suite with `bin/rails test` before handing the change back.
 - System tests run separately with `bin/rails test:system`; run them when the change touches views, JavaScript or a system test.
-- A system test that fails and then passes with no change is flaky: record it in `docs/backlog.md` with the date and what you saw (the failing step, the error, what made it pass). Don't retry, skip or quarantine it.
+- A system test that fails and then passes with no change is flaky: record it in `docs/backlog.md` with the date and what you saw (the failing step, the error, what made it pass). If it matches an existing entry, add one dated line to it (test name and failing step) instead of a paragraph. Don't retry, skip or quarantine it.
 
 ## Proving a test
 

@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$CLAUDE_CODE_REMOTE\" != true ] || { cd \"$CLAUDE_PROJECT_DIR\" && git fetch --quiet origin main 2>/dev/null && git diff --quiet origin/main...HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null && git diff --quiet HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null && [ -z \"$(git ls-files --others --exclude-standard -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers')\" ]; } || { echo 'Protected files changed. Tell the maintainer.' >&2; exit 2; }; ruby \"$CLAUDE_PROJECT_DIR/.claude/hooks/flow_gate.rb\""
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" != true ] || { cd \"$CLAUDE_PROJECT_DIR\" && git fetch --quiet origin main 2>/dev/null && git diff --quiet origin/main...HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null && { git diff --quiet HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null || { git fetch --quiet origin main 2>/dev/null && git diff --quiet origin/main -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null; }; } && [ -z \"$(git ls-files --others --exclude-standard -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers')\" ]; } || { echo 'Protected files changed. Tell the maintainer.' >&2; exit 2; }; FLOW_NOTE=\"$(bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/sync_main.sh\"; bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/cloud_services.sh\")\" ruby \"$CLAUDE_PROJECT_DIR/.claude/hooks/flow_gate.rb\""
           }
         ]
       }
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$CLAUDE_CODE_REMOTE\" != true ] || { cd \"$CLAUDE_PROJECT_DIR\" && git diff --quiet origin/main...HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null && git diff --quiet HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null && [ -z \"$(git ls-files --others --exclude-standard -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers')\" ]; } || { echo 'Protected files changed. Tell the maintainer.' >&2; exit 2; }; ruby \"$CLAUDE_PROJECT_DIR/.claude/hooks/flow_gate.rb\""
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" != true ] || { cd \"$CLAUDE_PROJECT_DIR\" && git diff --quiet origin/main...HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null && { git diff --quiet HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null || { git fetch --quiet origin main 2>/dev/null && git diff --quiet origin/main -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null; }; } && [ -z \"$(git ls-files --others --exclude-standard -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers')\" ]; } || { echo 'Protected files changed. Tell the maintainer.' ; exit 0; }; FLOW_NOTE=\"$(bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/sync_main.sh\")\" ruby \"$CLAUDE_PROJECT_DIR/.claude/hooks/flow_gate.rb\""
           }
         ]
       }
@@ -37,18 +37,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$CLAUDE_CODE_REMOTE\" != true ] || { cd \"$CLAUDE_PROJECT_DIR\" && git diff --quiet origin/main...HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null && git diff --quiet HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null && [ -z \"$(git ls-files --others --exclude-standard -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers')\" ]; } || { echo 'Protected files changed. Tell the maintainer.' >&2; exit 2; }; ruby \"$CLAUDE_PROJECT_DIR/.claude/hooks/flow_gate.rb\" || { echo 'The flow hook failed to run, so this is blocked. Tell the maintainer.' >&2; exit 2; }"
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" != true ] || { cd \"$CLAUDE_PROJECT_DIR\" && git diff --quiet origin/main...HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null && { git diff --quiet HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null || { git fetch --quiet origin main 2>/dev/null && git diff --quiet origin/main -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null; }; } && [ -z \"$(git ls-files --others --exclude-standard -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers')\" ]; } || { echo 'Protected files changed. Tell the maintainer.' >&2; exit 2; }; ruby \"$CLAUDE_PROJECT_DIR/.claude/hooks/flow_gate.rb\" || { echo 'The flow hook failed to run, so this is blocked. Tell the maintainer.' >&2; exit 2; }"
           }
         ]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Agent|Task",
+        "matcher": "Agent|Task|Bash|.*[Gg]it[Hh]ub.*",
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$CLAUDE_CODE_REMOTE\" != true ] || { cd \"$CLAUDE_PROJECT_DIR\" && git diff --quiet origin/main...HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null && git diff --quiet HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null && [ -z \"$(git ls-files --others --exclude-standard -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers')\" ]; } || { echo 'Protected files changed. Tell the maintainer.' >&2; exit 2; }; ruby \"$CLAUDE_PROJECT_DIR/.claude/hooks/flow_gate.rb\""
+            "command": "[ \"$CLAUDE_CODE_REMOTE\" != true ] || { cd \"$CLAUDE_PROJECT_DIR\" && git diff --quiet origin/main...HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null && { git diff --quiet HEAD -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null || { git fetch --quiet origin main 2>/dev/null && git diff --quiet origin/main -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers' 2>/dev/null; }; } && [ -z \"$(git ls-files --others --exclude-standard -- .claude .github CLAUDE.md ':(exclude).claude/flow/ledgers')\" ]; } || { echo 'Protected files changed. Tell the maintainer.' >&2; exit 2; }; ruby \"$CLAUDE_PROJECT_DIR/.claude/hooks/flow_gate.rb\""
           }
         ]
       }

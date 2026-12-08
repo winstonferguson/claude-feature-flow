@@ -44,6 +44,7 @@ the safety checks in cloud sessions.
 
 - One coordinator session runs the feature. The `builder` builds; the `reviewer` checks each slice (`Checked: slice`), the interaction tests (`Checked: interaction`) and the whole PR (`Checked: full diff`). Findings are passed on unchanged.
 - "Fix first": rerun the builder with the reviewer's reply, stopping after two rounds. "Needs the maintainer": stop and ask.
+- **Every review, re-reviews included, starts a new reviewer with the Agent tool.** A reviewer continued by message isn't recorded, so its verdict doesn't count.
 - Builder prompts carry the issue text, the previous summary and the maintainer's notes, not the coordinator's reading of them.
 
 ## Scope
@@ -69,6 +70,9 @@ Before `approve draft`, the coordinator checks for:
 
 - **Description:** the issue's criteria, the decisions made, an "Also in this PR" list, what reviewers can ignore, declined review findings with reasons, blocks hit, known issues, and proposed skill changes. Known issues outside the feature go in `docs/backlog.md` with evidence.
 - **Review findings:** fix real issues, one commit each; answer the rest on their threads with one line each. Don't rewrite history while a review is open.
+- **Blocks hit:** every `blocked` entry in the branch's ledger (`.claude/flow/ledgers/`, the file whose `branch` is this branch), so the maintainer can count which gate rules help. One line per rule and outcome: `- "<rule>" — <agent> ×N. <what happened next: the way forward taken, or what the maintainer did>. Catch|Friction: <why, in one line>.` The rule is the refusal without its closing way-forward note; a blank agent is the coordinator; drop ×N for one block. A catch stopped something that would have broken the flow or done harm; friction blocked something that was fine. Other hooks' and the environment's refusals go below, under `Other refusals:`. No blocks: `None.` A local session, which has no gate: `No gate: local session.`
+- **GitHub writes in cloud sessions:** these sessions have no GraphQL, so `gh pr` and `gh issue` are refused. Write through the GitHub MCP tools when connected, otherwise through the `gh api` writes the gate's refusal lists. Threads can't be resolved without GraphQL: reply with the fixing commit and leave the resolve to the maintainer. Marking the PR ready also needs GraphQL: once the full-diff review is ready, ask the maintainer to mark it.
+- **Failed CI:** before re-running, log the flake in `docs/backlog.md` as `testing` requires, and commit it with the next push (pushing first would change the head the re-run is for). The coordinator re-runs the failed jobs of the pushed commit once; a second re-run is the maintainer's.
 - **Skill and rule changes** are proposed in the PR description, never made by agents.
 
 ## Fixes
