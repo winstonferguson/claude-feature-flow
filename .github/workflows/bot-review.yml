@@ -1,0 +1,95 @@
+name: Bot review
+
+# Answers Copilot's and CodeRabbit's reviews on flow PRs (opened by the agent account),
+# held to the flow gate as a cloud session is (.claude/hooks/flow_gate.rb).
+on:
+  pull_request_review:
+    types: [ submitted ]
+
+permissions:
+  contents: read
+
+jobs:
+  answer:
+    if: >-
+      vars.MAINTAINER_LOGIN != '' && vars.AGENT_LOGIN != '' &&
+      github.event.pull_request.state == 'open' &&
+      github.event.pull_request.user.login == vars.AGENT_LOGIN &&
+      contains(fromJSON('["copilot-pull-request-reviewer[bot]", "coderabbitai[bot]"]'), github.event.review.user.login)
+    runs-on: ubuntu-latest
+
+    # One run per PR. A review arriving mid-run waits; later ones replace it, so
+    # one run picks up everything left unanswered.
+    concurrency:
+      group: bot-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+
+    services:
+      postgres:
+        image: postgres:16 # Match your production database
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: --health-cmd="pg_isready" --health-interval=10s --health-timeout=5s --health-retries=3
+
+    env:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      # The agent account's token: its pushes start CI, and gh and the gate act as that account.
+      GH_TOKEN: ${{ secrets.AGENT_TOKEN }}
+      AGENT_LOGIN: ${{ vars.AGENT_LOGIN }}
+      MAINTAINER_LOGIN: ${{ vars.MAINTAINER_LOGIN }}
+      DB_HOST: localhost
+      PR: ${{ github.event.pull_request.number }}
+      BRANCH: ${{ github.event.pull_request.head.ref }}
+
+    steps:
+      - name: Install packages
+        # The system packages your app's tests need.
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y libpq-dev libvips
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          token: ${{ secrets.AGENT_TOKEN }}
+          fetch-depth: 0
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          bundler-cache: true
+
+      - name: Prepare the run
+        run: |
+          # setup-ruby installs gems in vendor/bundle; the gate's review fingerprint must not see them.
+          echo /vendor/bundle >> .git/info/exclude
+          git config user.name "$AGENT_LOGIN"
+          git config user.email "$(gh api user --jq '"\(.id)+\(.login)@users.noreply.github.com"')"
+          # The run needs main's prompt and gate; a branch that can't take main fails here.
+          git merge --no-edit origin/main
+          # The gate's ledger for this branch, as agents can't start flows.
+          ruby -rjson -rfileutils -e '
+            branch = ENV.fetch("BRANCH")
+            path = ".claude/flow/ledgers/#{branch.gsub(/[^A-Za-z0-9_.-]/, "--")}.json"
+            FileUtils.mkdir_p(File.dirname(path))
+            File.write(path, JSON.generate("feature" => "pr-#{ENV.fetch("PR")}", "mode" => "bot review",
+              "branch" => branch, "issue" => nil, "active" => true, "approvals" => [], "verdicts" => [],
+              "pending" => nil, "created_issues" => [], "reruns" => [], "log" => []))'
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Answer the bot review
+        env:
+          CLAUDE_CODE_REMOTE: "true"
+        run: |
+          prompt="$(cat .github/prompts/bot-review.md)"
+          claude -p "$prompt
+
+          Pull request: https://github.com/$GITHUB_REPOSITORY/pull/$PR
+          Agent account: $AGENT_LOGIN
+          Maintainer: $MAINTAINER_LOGIN" \
+            --mcp-config "{\"mcpServers\":{\"github\":{\"type\":\"http\",\"url\":\"https://api.githubcopilot.com/mcp/\",\"headers\":{\"Authorization\":\"Bearer $GH_TOKEN\"}}}}" \
+            --allowedTools "Bash,Read,Edit,Write,Grep,Glob,Agent,mcp__github" \
+            --max-turns 150

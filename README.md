@@ -181,6 +181,41 @@ lists proposed skill changes, and the maintainer decides. That way lessons
 from each feature end up in the skills without an agent rewriting its own
 instructions.
 
+## Agents in GitHub Actions (optional)
+
+Four workflows in `.github/workflows/` run parts of the flow with no session
+open, and do nothing until both repository variables below are set.
+`build.yml` and `bot-review.yml` push code, so they act as a separate GitHub
+account for the agent, held to the same gate as a cloud session. The daily
+review and the planner don't run the gate: they use the workflow's own token,
+so their comments come from `github-actions[bot]`, and a fixed tool list
+that can't push.
+
+| Workflow | Runs when | Does |
+|---|---|---|
+| `build.yml` | the maintainer labels an issue `ready` | Builds it up to a draft PR, slice by slice with the builder and reviewer. Blocking questions go on the issue with the `needs-maintainer` label; adding `ready` again carries on. A `ready` from anyone else is removed |
+| `bot-review.yml` | Copilot or CodeRabbit reviews a PR the agent account opened | Fixes real findings one at a time, each reviewed before it's pushed; declines the rest or leaves them for the maintainer, with one reply per thread |
+| `daily-ai-review.yml` | weekdays, 00:00 UTC | Labels open spec issues `needs-maintainer`, `waiting` or `looks-ready`, asking triage questions; opens at most three `ai-review` issues on codebase health; lists skill changes more than one PR proposed; counts the gate's blocks from PRs' "Blocks hit" sections. The digest goes in the run summary, and by email if set up |
+| `parallel-issues.yml` | run by hand | Lists the ready issues that can be built at once without touching the same files, as `start feature` lines to paste |
+
+`flow-gate.yml` runs the gate's tests on every push and pull request, and
+needs no setup.
+
+To turn the agents on:
+
+1. Create a GitHub account for the agent and give it write access to the
+   repo. Make it a fine-grained token with read and write access to
+   contents, issues, pull requests and actions.
+2. Add repository variables `MAINTAINER_LOGIN` (who starts builds and whose
+   answers count) and `AGENT_LOGIN`.
+3. Add secrets `CLAUDE_CODE_OAUTH_TOKEN` (from `claude setup-token`) and
+   `AGENT_TOKEN`. For the digest by email, add `MAIL_USERNAME` and
+   `MAIL_PASSWORD` (a Gmail app password).
+4. Create the labels `ready`, `needs-maintainer`, `waiting`, `looks-ready`
+   and `ai-review`.
+5. `build.yml` and `bot-review.yml` start Postgres 16 and install
+   `libpq-dev` and `libvips`; change them to match your app.
+
 ## Use it in your Rails app
 
 1. Copy `.claude/` and `CLAUDE.md` into your app's root, and add this
@@ -194,6 +229,9 @@ instructions.
    ```bash
    cat ../claude-feature-flow/.gitignore >> .gitignore
    ```
+
+   For the tests in CI, and the agents in GitHub Actions, copy
+   `.github/` too.
 
    If your app already has a `CLAUDE.md` or `.claude/settings.json`, merge
    them by hand instead of overwriting.
@@ -231,6 +269,9 @@ instructions.
     .claude/hooks/cloud_services.sh starts Postgres and prepares the databases
     .claude/flow/config.json        protected paths, branches, denied commands
     .claude/settings.json           hook wiring
+    .github/workflows/flow-gate.yml the gate's tests in CI
+    .github/workflows/              the agents in GitHub Actions (optional)
+    .github/prompts/                their prompts
     examples/issue.md               an example issue
     examples/hook-run.md            the gate's real replies while it is built
     examples/hook_run.rb            the script that produces hook-run.md

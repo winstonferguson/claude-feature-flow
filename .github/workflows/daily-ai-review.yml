@@ -1,0 +1,211 @@
+name: Daily AI review
+
+on:
+  schedule:
+    - cron: "0 0 * * 1-5" # 00:00 UTC (GMT), Monday to Friday; GitHub often starts scheduled runs hours late
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "Skill proposals and gate blocks: read PRs merged on or after this date (YYYY-MM-DD). Blank means the last 7 days."
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  # Steps that need open-ended git commands run here, without issues: write.
+  # A git option such as --output can write .git/config, and a later git
+  # command then runs whatever that config names, with the job's token.
+  read-only:
+    if: vars.MAINTAINER_LOGIN != '' && vars.AGENT_LOGIN != ''
+    runs-on: ubuntu-latest
+    env:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Skill proposals
+        continue-on-error: true
+        env:
+          SINCE_INPUT: ${{ inputs.since }}
+        run: |
+          SINCE=$(date -u -d "${SINCE_INPUT:-7 days ago}" +%Y-%m-%d)
+          COUNT_SINCE=$(date -u -d "90 days ago" +%Y-%m-%d)
+          if [[ "$SINCE" < "$COUNT_SINCE" ]]; then COUNT_SINCE=$SINCE; fi
+          claude -p "$(cat .github/prompts/proposals.md)
+
+          Repository: https://github.com/$GITHUB_REPOSITORY
+          Merged since: $SINCE
+          Count since: $COUNT_SINCE" \
+            --allowedTools "Bash(gh pr list:*),Bash(gh pr view:*),Bash(git show:*),Read,Edit(//tmp/**)" \
+            --max-turns 60
+
+      - name: Gate blocks
+        continue-on-error: true
+        env:
+          SINCE_INPUT: ${{ inputs.since }}
+        run: |
+          SINCE=$(date -u -d "${SINCE_INPUT:-7 days ago}" +%Y-%m-%d)
+          claude -p "$(cat .github/prompts/blocks.md)
+
+          Repository: https://github.com/$GITHUB_REPOSITORY
+          Merged since: $SINCE" \
+            --allowedTools "Bash(gh pr list:*),Bash(git show:*),Bash(git log:*),Read,Edit(//tmp/**)" \
+            --max-turns 40
+
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: read-only-summaries
+          path: |
+            /tmp/proposals.md
+            /tmp/blocks.md
+          if-no-files-found: ignore
+
+  # The digest reads the summaries the steps here and in read-only write to /tmp.
+  review:
+    needs: read-only
+    if: always() && vars.MAINTAINER_LOGIN != '' && vars.AGENT_LOGIN != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: read
+    env:
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      MAIL_USERNAME: ${{ secrets.MAIL_USERNAME }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Install Claude Code
+        run: npm install -g @anthropic-ai/claude-code
+
+      - name: Issue triage
+        id: triage
+        continue-on-error: true
+        run: |
+          # On Mondays look back over the weekend too.
+          HOURS=$([ "$(date -u +%u)" = 1 ] && echo 72 || echo 24)
+          SINCE=$(date -u -d "$HOURS hours ago" +%Y-%m-%dT%H:%M:%SZ)
+          claude -p "$(cat .github/prompts/triage.md)
+
+          Merged since: $SINCE" \
+            --allowedTools "Bash(gh pr list:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh issue comment:*),Read,Grep,Glob,Edit(//tmp/**)" \
+            --max-turns 80
+
+      # Triage itself can't edit issues: this step applies only the three
+      # triage labels and replaces only the Current code section. When triage
+      # failed or ran out of turns, issues it never reached keep their labels.
+      - name: Apply triage
+        if: always()
+        continue-on-error: true
+        env:
+          TRIAGE_FINISHED: ${{ steps.triage.outcome == 'success' }}
+        run: |
+          # Keep going past a failed edit, so one issue never stops the rest.
+          set +e -uo pipefail
+          T=/tmp/triage
+          mkdir -p "$T/current-code" && touch "$T/labels.tsv"
+          URL="https://github.com/$GITHUB_REPOSITORY/issues"
+          gh issue list --state open --limit 1000 --search "-label:ai-review" --json number,title \
+            -q '.[] | [.number, .title] | @tsv' > "$T/issues.tsv" || exit 1
+          for label in needs-maintainer looks-ready waiting not-reviewed; do : > "$T/$label.md"; done
+          while IFS=$'\t' read -r n title <&3; do
+            IFS=$'\t' read -r _ label note < <(awk -F'\t' -v n="$n" '$1 == n' "$T/labels.tsv" | tail -n 1) || true
+            case "${label:-}" in
+              needs-maintainer|waiting|looks-ready)
+                others=$(echo needs-maintainer,waiting,looks-ready | tr , '\n' | grep -vx "$label" | paste -sd, -)
+                gh issue edit "$n" --add-label "$label" --remove-label "$others" || echo "::warning::Could not label #$n" ;;
+              *)
+                label=not-reviewed note=""
+                if [ "$TRIAGE_FINISHED" = true ]; then
+                  gh issue edit "$n" --remove-label needs-maintainer,waiting,looks-ready || echo "::warning::Could not unlabel #$n"
+                fi ;;
+            esac
+            case "$label" in
+              needs-maintainer) note="${note:+[questions]($note)}" ;;
+              waiting) note="waits for $note" ;;
+            esac
+            echo "- [#$n $title]($URL/$n)${note:+: $note}" >> "$T/$label.md"
+            if [ -s "$T/current-code/$n.md" ]; then
+              # Replace the section where it is (or add it at the end); keep every other line.
+              gh issue view "$n" --json body -q .body | awk -v f="$T/current-code/$n.md" '
+                function section(l) { print "## Current code"; while ((getline l < f) > 0) if (l !~ /^##? /) print l; print ""; added = 1 }
+                /^## Current code[[:space:]]*$/ { section(); skip = 1; next }
+                skip && /^##? / { skip = 0 }
+                !skip { print }
+                END { if (!added) { print ""; section() } }' > "$T/body.md" &&
+                gh issue edit "$n" --body-file "$T/body.md" || echo "::warning::Could not update Current code on #$n"
+            fi
+            label="" note=""
+          done 3< "$T/issues.tsv"
+          {
+            echo "## Triage"
+            for label in needs-maintainer looks-ready waiting not-reviewed; do
+              [ -s "$T/$label.md" ] && printf '\n**%s**\n' "${label/-reviewed/ reviewed}" && cat "$T/$label.md"
+            done
+            true
+          } > /tmp/triage-summary.md
+
+      - name: Health review
+        continue-on-error: true
+        run: |
+          claude -p "$(cat .github/prompts/health.md)" \
+            --allowedTools "Bash(gh issue list:*),Bash(gh issue view:*),Bash(gh issue create:*),Bash(gh issue comment:*),Bash(git log --since=7.days --stat),Read,Grep,Glob,Edit(//tmp/**)" \
+            --max-turns 40
+
+      - uses: actions/download-artifact@v8
+        if: always()
+        continue-on-error: true
+        with:
+          name: read-only-summaries
+          path: /tmp
+
+      - name: Digest
+        if: always()
+        run: |
+          claude -p "$(cat .github/prompts/digest.md)
+
+          Repository: https://github.com/$GITHUB_REPOSITORY" \
+            --allowedTools "Read,Edit(//tmp/**)" \
+            --max-turns 10 || echo "::warning::The digest agent failed"
+          append() {
+            if [ -f "/tmp/$1.md" ]; then
+              printf '\n' >> /tmp/digest.md
+              cat "/tmp/$1.md" >> /tmp/digest.md
+            else
+              printf '\n## %s\nThe step failed or was skipped.\n' "$2" >> /tmp/digest.md
+            fi
+          }
+          printf '# Daily AI review %s\n' "$(date -u +%Y-%m-%d)" > /tmp/digest.md
+          append triage-summary "Triage"
+          append health-digest "Health review"
+          append proposals "Skill proposals"
+          append blocks "Gate blocks"
+          cat /tmp/digest.md >> "$GITHUB_STEP_SUMMARY"
+
+      # Optional: set MAIL_USERNAME and MAIL_PASSWORD (a Gmail app password) to have the digest emailed.
+      - name: Email digest
+        if: always() && env.MAIL_USERNAME != ''
+        uses: dawidd6/action-send-mail@v24
+        with:
+          server_address: smtp.gmail.com
+          server_port: 465
+          secure: true
+          username: ${{ env.MAIL_USERNAME }}
+          password: ${{ secrets.MAIL_PASSWORD }}
+          from: AI review <${{ env.MAIL_USERNAME }}>
+          to: ${{ env.MAIL_USERNAME }}
+          subject: Daily AI review
+          html_body: file:///tmp/digest.md
+          convert_markdown: true

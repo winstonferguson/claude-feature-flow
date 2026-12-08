@@ -1,0 +1,35 @@
+name: Flow gate
+
+# Runs the flow gate's tests, and checks the example run still shows the
+# gate's real replies. Needs no secrets.
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        ruby: [ "3.2", "4.0" ] # The oldest the README supports, and the newest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+
+      - name: Gate tests
+        run: ruby .claude/hooks/flow_gate_test.rb
+
+      # Only where examples/ exists: an app that copies .github/ has none.
+      - name: The example run matches the gate
+        if: hashFiles('examples/hook_run.rb') != ''
+        run: |
+          ruby examples/hook_run.rb > examples/hook-run.md
+          git diff --exit-code examples/hook-run.md
