@@ -184,8 +184,12 @@ instructions.
 ## Agents in GitHub Actions (optional)
 
 Four workflows in `.github/workflows/` run parts of the flow with no session
-open. They act as a separate GitHub account for the agent, held to the same
-gate, and do nothing until the repository variables below are set.
+open, and do nothing until both repository variables below are set.
+`build.yml` and `bot-review.yml` push code, so they act as a separate GitHub
+account for the agent, held to the same gate as a cloud session. The daily
+review and the planner don't run the gate: they use the workflow's own token,
+so their comments come from `github-actions[bot]`, and a fixed tool list
+that can't push.
 
 | Workflow | Runs when | Does |
 |---|---|---|

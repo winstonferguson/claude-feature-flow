@@ -13,7 +13,7 @@ permissions:
 jobs:
   refuse:
     if: >-
-      vars.MAINTAINER_LOGIN != '' &&
+      vars.MAINTAINER_LOGIN != '' && vars.AGENT_LOGIN != '' &&
       github.event.label.name == 'ready' && github.event.sender.login != vars.MAINTAINER_LOGIN
     runs-on: ubuntu-latest
     permissions:
@@ -29,6 +29,7 @@ jobs:
 
   build:
     if: >-
+      vars.MAINTAINER_LOGIN != '' && vars.AGENT_LOGIN != '' &&
       github.event.label.name == 'ready' &&
       github.event.sender.login == vars.MAINTAINER_LOGIN &&
       github.event.issue.state == 'open'

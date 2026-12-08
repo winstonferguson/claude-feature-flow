@@ -18,7 +18,7 @@ jobs:
   # A git option such as --output can write .git/config, and a later git
   # command then runs whatever that config names, with the job's token.
   read-only:
-    if: vars.MAINTAINER_LOGIN != ''
+    if: vars.MAINTAINER_LOGIN != '' && vars.AGENT_LOGIN != ''
     runs-on: ubuntu-latest
     env:
       CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -72,7 +72,7 @@ jobs:
   # The digest reads the summaries the steps here and in read-only write to /tmp.
   review:
     needs: read-only
-    if: always() && vars.MAINTAINER_LOGIN != ''
+    if: always() && vars.MAINTAINER_LOGIN != '' && vars.AGENT_LOGIN != ''
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -91,6 +91,7 @@ jobs:
         run: npm install -g @anthropic-ai/claude-code
 
       - name: Issue triage
+        id: triage
         continue-on-error: true
         run: |
           # On Mondays look back over the weekend too.
@@ -103,10 +104,13 @@ jobs:
             --max-turns 80
 
       # Triage itself can't edit issues: this step applies only the three
-      # triage labels and replaces only the Current code section.
+      # triage labels and replaces only the Current code section. When triage
+      # failed or ran out of turns, issues it never reached keep their labels.
       - name: Apply triage
         if: always()
         continue-on-error: true
+        env:
+          TRIAGE_FINISHED: ${{ steps.triage.outcome == 'success' }}
         run: |
           # Keep going past a failed edit, so one issue never stops the rest.
           set +e -uo pipefail
@@ -124,7 +128,9 @@ jobs:
                 gh issue edit "$n" --add-label "$label" --remove-label "$others" || echo "::warning::Could not label #$n" ;;
               *)
                 label=not-reviewed note=""
-                gh issue edit "$n" --remove-label needs-maintainer,waiting,looks-ready || echo "::warning::Could not unlabel #$n" ;;
+                if [ "$TRIAGE_FINISHED" = true ]; then
+                  gh issue edit "$n" --remove-label needs-maintainer,waiting,looks-ready || echo "::warning::Could not unlabel #$n"
+                fi ;;
             esac
             case "$label" in
               needs-maintainer) note="${note:+[questions]($note)}" ;;

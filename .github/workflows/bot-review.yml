@@ -12,6 +12,7 @@ permissions:
 jobs:
   answer:
     if: >-
+      vars.MAINTAINER_LOGIN != '' && vars.AGENT_LOGIN != '' &&
       github.event.pull_request.state == 'open' &&
       github.event.pull_request.user.login == vars.AGENT_LOGIN &&
       contains(fromJSON('["copilot-pull-request-reviewer[bot]", "coderabbitai[bot]"]'), github.event.review.user.login)
