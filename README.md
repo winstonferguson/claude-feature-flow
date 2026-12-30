@@ -150,10 +150,9 @@ not running services.
   or writes to GitHub.
 - **GitHub writes.** Allowed: comment on any issue, edit the flow's own
   issue and the issues it created, create issues labelled `ai-agent`, open
-  a draft PR, update it, reply on review threads, re-run the failed jobs of
-  the pushed commit once, and resolve a thread answered with the commit
-  that fixes it. Reads, including Actions logs, are allowed. Any other
-  write is refused, and merging and approving always are.
+  a draft PR, update it, and reply on review threads. Reads, including
+  Actions logs, are allowed. Any other write is refused: merging, approving,
+  resolving threads and re-running CI are the maintainer's.
 - **`gh` in cloud sessions.** Cloud sessions have no GraphQL, which `gh pr`
   and `gh issue` need. Agents write through the GitHub MCP tools, or through
   the `gh api` calls the gate can read. Commands inside `$(…)` and
