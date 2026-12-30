@@ -26,11 +26,6 @@
 #    it up with gh api, and refuses when GitHub can't answer.
 # 6. Marking the PR ready, or opening a non-draft one, until a ready
 #    "full diff" verdict covers the pushed commit.
-# 7. In a bot review (a ledger the bot-review workflow writes, as agents can't
-#    start flows), pushes until the last verdict is ready and covers HEAD,
-#    and any push but a plain "git push" or "git push origin", so only HEAD
-#    goes, to the PR's own branch; and any git command with an option but
-#    -C <dir> before its subcommand. Feature and fix flows push as before.
 #
 # Hook events (see .claude/settings.json):
 # - SessionStart and UserPromptSubmit: status line, and the maintainer's typed
@@ -169,7 +164,6 @@ class Ledger
   end
 
   def active? = data["active"] == true
-  def bot_review? = data["mode"] == "bot review"
   def issue = data["issue"]
   def approved?(name) = data["approvals"].any? { _1["name"] == name }
   def created_issues = data.fetch("created_issues", [])
@@ -588,12 +582,6 @@ GH_UNCHECKED = "gh reads (view, list, status, checks, diff, watch, download) are
 GH_API_READ_VALUES = %w[-H --header -q --jq -t --template -p --preview --cache --hostname].freeze
 GH_API_READ_SWITCHES = %w[-i --include --paginate --slurp].freeze
 
-BOT_PUSH = "In a bot review, a push needs a ready review of the commit being pushed: " \
-           "run the reviewer with the Agent tool on the committed fix, then push."
-
-BOT_PUSH_PLAIN = "In a bot review, only HEAD goes, to the PR's own branch: push with a plain `git push`, " \
-                 "no refspec or flag, and give git no option but -C <dir>."
-
 READY = "Marking the PR ready needs a ready 'full diff' review that covers the pushed commit: " \
         "run the reviewer with the Agent tool on the pushed files, then try again."
 
@@ -910,12 +898,6 @@ class Gate
     READY
   end
 
-  # The last verdict is ready, on HEAD's files.
-  def reviewed_head
-    review = @ledger.data["verdicts"].last
-    review && review["verdict"] == "ready" && Git.commit_tree("HEAD") == review["tree"] ? nil : BOT_PUSH
-  end
-
   def waits_for_spec(rel)
     return nil unless matches?(rel, NEEDS_SPEC) && !@ledger.approved?("spec")
 
@@ -939,8 +921,6 @@ class Gate
   end
 
   def git(words)
-    return BOT_PUSH_PLAIN if @ledger&.bot_review? && !only_dir_options?(words)
-
     args = Shell.skip_options(words, %w[-C -c --config-env])
     case args.first
     when "commit"
@@ -953,17 +933,8 @@ class Gate
     when "push"
       targets = args.drop(1).reject { _1.start_with?("-") }.drop(1).map { _1.split(":").last.delete_prefix("+").delete_prefix("refs/heads/") }
       return "No pushes to #{PROTECTED.join(' or ')}." if PROTECTED.include?(@branch) || targets.any? { PROTECTED.include?(_1) }
-      return BOT_PUSH_PLAIN if @ledger&.bot_review? && ![[], ["origin"]].include?(args.drop(1))
-      return reviewed_head if @ledger&.bot_review?
     end
     nil
-  end
-
-  # git's options before the subcommand are only -C <dir>: any other, such as
-  # -c or --git-dir, could change what a command does or which it runs.
-  def only_dir_options?(words)
-    words = words.drop(2) while words.first == "-C"
-    !words.first.to_s.start_with?("-")
   end
 
   def gh(args)
