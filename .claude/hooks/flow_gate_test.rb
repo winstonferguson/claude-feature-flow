@@ -958,6 +958,8 @@ class FlowGateTest < Minitest::Test
 
   BLOCKED = [[2, "Protected files changed. Tell the maintainer."]].freeze
   BLOCKING_EVENTS = %w[SessionStart PreToolUse PostToolUse].freeze
+  NO_FETCH = "Couldn't fetch origin/main to check the protected files, so this session is blocked. " \
+             "Check the network and start a new session; if it keeps failing, tell the maintainer."
 
   # Runs the settings.json flow-gate hook commands for the events; returns their distinct results.
   def run_hook_commands(events = BLOCKING_EVENTS)
@@ -997,7 +999,8 @@ class FlowGateTest < Minitest::Test
 
   def test_hooks_refuse_to_run_when_protected_files_differ_from_main
     commit_hooks
-    assert_equal BLOCKED, run_hook_commands, "no origin"
+    assert_equal BLOCKED, run_hook_commands(%w[PreToolUse PostToolUse]), "no origin"
+    assert_equal [[2, NO_FETCH]], run_hook_commands(%w[SessionStart]), "no origin to fetch"
     push_to_new_origin
     assert_equal [[0, ""]], run_hook_commands
 

@@ -14,7 +14,7 @@ changed='Protected files changed. Tell the maintainer.'
 
 protected_files_match_main() {
   cd "$CLAUDE_PROJECT_DIR" || return 1
-  if [ "$event" = session-start ]; then git fetch --quiet origin main 2>/dev/null || return 1; fi
+  if [ "$event" = session-start ]; then git fetch --quiet origin main 2>/dev/null || { fetch_failed=true; return 1; }; fi
   # Nothing this branch committed changes them,
   git diff --quiet origin/main...HEAD -- "${paths[@]}" 2>/dev/null || return 1
   # the working tree matches HEAD, or main as fetched now (an unfinished merge of main),
@@ -27,7 +27,12 @@ protected_files_match_main() {
 
 if [ "$CLAUDE_CODE_REMOTE" = true ] && ! protected_files_match_main; then
   if [ "$event" = prompt ]; then echo "$changed"; exit 0; fi
-  echo "$changed" >&2
+  if [ "$fetch_failed" = true ]; then
+    echo "Couldn't fetch origin/main to check the protected files, so this session is blocked." \
+      "Check the network and start a new session; if it keeps failing, tell the maintainer." >&2
+  else
+    echo "$changed" >&2
+  fi
   exit 2
 fi
 
