@@ -385,11 +385,12 @@ class FlowGateTest < Minitest::Test
 
   def test_the_builder_writes_to_the_sessions_scratchpad
     start!
-    ["#{scratchpad}/notes.md", "#{scratchpad(base: '/private/tmp')}/run/log.txt"].each do |path|
+    numbered = "/tmp/claude-#{Process.uid}/s/810317192701/scratchpad" # as cloud sessions had it in December 2026
+    ["#{scratchpad}/notes.md", "#{scratchpad(base: '/private/tmp')}/run/log.txt", "#{numbered}/pr-body.md"].each do |path|
       assert_equal :allowed, write_file(path, agent: "builder"), path
     end
     ["#{scratchpad('another-session')}/notes.md", "#{scratchpad}/../../another-session/scratchpad/notes.md",
-     "#{scratchpad}-old/notes.md", "/tmp/notes.md"].each do |path|
+     "#{scratchpad}-old/notes.md", "#{numbered}/../notes.md", "#{numbered}-old/notes.md", "/tmp/notes.md"].each do |path|
       assert_match(/inside the repository or the session's scratchpad/, write_file(path, agent: "builder"), path)
     end
     assert_match(/never changes files/, write_file("#{scratchpad}/notes.md", agent: "reviewer"))
