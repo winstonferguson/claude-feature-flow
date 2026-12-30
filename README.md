@@ -205,7 +205,8 @@ instructions.
    (`sign_in_as`, `assert_notice`) and CSS frameworks (daisyUI, Tailwind);
    swap in yours. Add standing instructions under "Maintainer's notes" in
    `CLAUDE.md`.
-4. Run `ruby .claude/hooks/flow_gate_test.rb`.
+4. Run `ruby .claude/hooks/flow_gate_test.rb`. To run it in CI too, copy
+   `.github/workflows/flow-gate.yml`.
 5. Commit and push to `main`. While `.claude/`, `.github/` or `CLAUDE.md`
    differ from `origin/main`, the hooks block every file, shell, agent and
    GitHub tool call, so the setup has to be on `main`
@@ -231,6 +232,7 @@ instructions.
     .claude/hooks/cloud_services.sh starts Postgres and prepares the databases
     .claude/flow/config.json        protected paths, branches, denied commands
     .claude/settings.json           hook wiring
+    .github/workflows/flow-gate.yml the gate's tests in CI
     examples/issue.md               an example issue
     examples/hook-run.md            the gate's real replies while it is built
     examples/hook_run.rb            the script that produces hook-run.md
