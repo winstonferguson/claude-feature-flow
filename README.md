@@ -109,9 +109,7 @@ the maintainer when:
 
 The maintainer also acts at fixed points: `start feature` or `start fix`,
 `approve spec` when a migration or ADR changes, trying the draft and typing
-`approve draft`, triaging `ai-agent` issues, and merging. If
-`SLACK_WEBHOOK_URL` is set, the Stop hook posts to Slack whenever Claude is
-waiting for a reply.
+`approve draft`, triaging `ai-agent` issues, and merging.
 
 ## What the hooks enforce
 

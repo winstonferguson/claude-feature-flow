@@ -9,8 +9,6 @@ require "json"
 require "open3"
 require "tmpdir"
 require "fileutils"
-require "socket"
-require "digest"
 
 class FlowGateTest < Minitest::Test
   SOURCE = File.expand_path("..", __dir__) # this repo's .claude/
@@ -32,7 +30,7 @@ class FlowGateTest < Minitest::Test
     fake_gh!
   end
 
-  def teardown = FileUtils.rm_rf([@repo, @origin, @bin, slack_marker].compact)
+  def teardown = FileUtils.rm_rf([@repo, @origin, @bin].compact)
 
   # --- helpers -------------------------------------------------------------
 
@@ -186,7 +184,7 @@ class FlowGateTest < Minitest::Test
   # --- size ----------------------------------------------------------------
 
   # The gate only shrinks: when a change makes it shorter, lower this to match.
-  MAX_LINES = 1049
+  MAX_LINES = 1008
 
   def test_the_gate_stays_within_its_size_cap
     lines = File.foreach(SCRIPT).count
@@ -972,70 +970,6 @@ class FlowGateTest < Minitest::Test
     assert_empty returns("Explore", "Verdict: ready\nChecked: full diff")
     assert_empty returns("builder", "Verdict: ready\nChecked: full diff")
     assert_equal before, ledger
-  end
-
-  # --- Slack ping ----------------------------------------------------------
-
-  def slack_marker = File.join("/tmp/flow-gate", "slack-#{Digest::SHA1.hexdigest(@repo)}")
-
-  # Runs the Stop hook against a local server; returns the posted text, or nil.
-  def stop(url: :server, status: "200 OK")
-    server = TCPServer.new("127.0.0.1", 0)
-    received = Thread.new do
-      client = server.accept
-      headers = client.gets("\r\n\r\n")
-      body = client.read(headers[/content-length: (\d+)/i, 1].to_i)
-      client.write("HTTP/1.1 #{status}\r\nContent-Length: 0\r\n\r\n")
-      client.close
-      JSON.parse(body)["text"]
-    end
-    url = "http://127.0.0.1:#{server.addr[1]}/hook" if url == :server
-    output = hook("Stop", {}, { "SLACK_WEBHOOK_URL" => url })
-    assert_equal({}, output)
-    received.join(1)&.value
-  ensure
-    received&.kill
-    server&.close
-  end
-
-  def test_slack_ping_names_the_feature_issue_and_phase
-    start!
-    assert_equal "duplicate-invoice #92 · draft: needs a reply", stop
-    say("approve draft")
-    FileUtils.rm_f(slack_marker)
-    assert_equal "duplicate-invoice #92 · interaction: needs a reply", stop
-  end
-
-  def test_slack_ping_with_no_flow_needs_a_reply
-    assert_equal "main: needs a reply", stop
-  end
-
-  def test_slack_ping_for_a_stopped_flow_is_no_active_flow
-    start!
-    say("stop flow")
-    assert_equal "feature/duplicate-invoice: needs a reply", stop
-  end
-
-  def test_no_slack_ping_without_a_webhook_or_outside_the_cloud
-    assert_nil stop(url: nil)
-    @remote = nil
-    assert_nil stop
-  end
-
-  def test_a_second_stop_within_90_seconds_is_not_pinged
-    refute_nil stop
-    assert_nil stop
-    File.utime(Time.now - 91, Time.now - 91, slack_marker)
-    refute_nil stop
-  end
-
-  def test_a_failing_slack_request_is_silent
-    port = TCPServer.new("127.0.0.1", 0).then { |s| s.addr[1].tap { s.close } }
-    assert_nil stop(url: "http://127.0.0.1:#{port}/hook")
-    assert_nil stop(url: "not a url")
-    refute_nil stop(status: "500 Internal Server Error")
-    refute File.exist?(slack_marker), "only a delivered ping starts the 90 seconds"
-    refute_nil stop
   end
 
   # --- protected files -----------------------------------------------------

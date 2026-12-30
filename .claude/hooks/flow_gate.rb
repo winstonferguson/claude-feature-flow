@@ -34,7 +34,6 @@
 # - PostToolUse on Bash and GitHub tools: record the number of each issue the
 #   flow creates, so it can edit them.
 # - PreToolUse: the checks above.
-# - Stop: ping Slack that Claude is waiting, if SLACK_WEBHOOK_URL is set.
 #
 # All of this runs in cloud sessions (CLAUDE_CODE_REMOTE=true). State lives in
 # a ledger per branch, .claude/flow/ledgers/<branch>.json, ignored by git.
@@ -57,7 +56,6 @@ require "uri"
 require "tmpdir"
 require "digest"
 require "fileutils"
-require "net/http"
 
 Encoding.default_external = Encoding::UTF_8
 $stdin.set_encoding(Encoding::UTF_8)
@@ -922,41 +920,6 @@ class Gate
 end
 
 # ---------------------------------------------------------------------------
-# The Slack ping when Claude stops. Cloud sessions fire Stop twice a few
-# seconds apart, so a ping within DEBOUNCE seconds of the last is skipped.
-
-DEBOUNCE = 90
-SLACK_MARKER = "/tmp/flow-gate/slack-#{Digest::SHA1.hexdigest(ROOT)}"
-
-def notify_slack
-  url = ENV["SLACK_WEBHOOK_URL"].to_s
-  return if url.empty?
-  return if File.exist?(SLACK_MARKER) && Time.now - File.mtime(SLACK_MARKER) < DEBOUNCE
-
-  uri = URI(url)
-  response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == "https",
-                                                 open_timeout: 5, read_timeout: 5, write_timeout: 5) do |http|
-    http.post(uri.request_uri, JSON.generate({ text: waiting_text(Git.branch) }), "Content-Type" => "application/json")
-  end
-  return unless response.is_a?(Net::HTTPSuccess)
-
-  FileUtils.mkdir_p(File.dirname(SLACK_MARKER))
-  FileUtils.touch(SLACK_MARKER)
-rescue StandardError
-  nil
-end
-
-# What Claude is waiting on: "<feature> #<issue> · <phase>: needs a reply".
-def waiting_text(branch)
-  ledger = Ledger.load(branch)
-  return "#{branch}: needs a reply" unless ledger&.active?
-
-  phase = ledger.approved?("draft") ? "interaction" : "draft"
-  issue = ledger.issue ? " ##{ledger.issue}" : ""
-  "#{ledger.data['feature']}#{issue} · #{phase}: needs a reply"
-end
-
-# ---------------------------------------------------------------------------
 # Local sessions: only which branch a commit lands on.
 
 module Local
@@ -1021,10 +984,6 @@ begin
   input = JSON.parse($stdin.read)
   unless REMOTE
     Local.handle(input)
-    exit 0
-  end
-  if input["hook_event_name"] == "Stop"
-    notify_slack
     exit 0
   end
 
