@@ -214,7 +214,7 @@ class FlowGateTest < Minitest::Test
   # --- size ----------------------------------------------------------------
 
   # The gate only shrinks: when a change makes it shorter, lower this to match.
-  MAX_LINES = 1168
+  MAX_LINES = 1139
 
   def test_the_gate_stays_within_its_size_cap
     lines = File.foreach(SCRIPT).count
@@ -452,58 +452,6 @@ class FlowGateTest < Minitest::Test
     ["git push", "git push -u origin feature/duplicate-invoice", "git push -u origin HEAD"].each do |command|
       assert_equal :allowed, bash(command), command
     end
-  end
-
-  # A bot-review run on a flow PR's branch, its ledger written by the workflow
-  # before Claude starts, as agents can't start flows.
-  def bot_review!
-    git("switch", "--quiet", "-c", "feature/duplicate-invoice")
-    push!
-    path = File.join(@repo, ".claude/flow/ledgers/feature--duplicate-invoice.json")
-    FileUtils.mkdir_p(File.dirname(path))
-    File.write(path, JSON.generate({
-      "feature" => "pr-3", "mode" => "bot review", "branch" => "feature/duplicate-invoice", "issue" => nil, "active" => true,
-      "approvals" => [], "verdicts" => [], "pending" => nil, "created_issues" => [], "reruns" => [], "log" => []
-    }))
-  end
-
-  def test_a_bot_review_pushes_only_a_commit_a_ready_review_covers
-    bot_review!
-    write("app/models/part.rb", "class Part; def name; end; end\n")
-    commit!("Fix")
-    pushes = ["git push", "git push origin"]
-    pushes.each { assert_match(/run the reviewer with the Agent tool on the committed fix, then push/, bash(_1), "no review: #{_1}") }
-
-    write("app/models/part.rb", "class Part; def name; 1; end; end\n")
-    review("ready", "slice")
-    git("checkout", "--quiet", "--", ".")
-    pushes.each { assert_match(/run the reviewer with the Agent tool/, bash(_1), "ready on another tree: #{_1}") }
-
-    review("ready", "slice")
-    pushes.each { assert_equal :allowed, bash(_1), "ready on HEAD: #{_1}" }
-
-    review("fix first", "slice")
-    pushes.each { assert_match(/run the reviewer with the Agent tool/, bash(_1), "fix first: #{_1}") }
-  end
-
-  def test_a_bot_review_pushes_only_head_to_its_own_branch
-    bot_review!
-    git("branch", "other")
-    write("app/models/part.rb", "class Part; def name; end; end\n")
-    commit!("Fix")
-    review("ready", "slice")
-    [
-      "git push origin other:feature/duplicate-invoice",
-      "git push origin HEAD~1:feature/duplicate-invoice",
-      "git push origin HEAD:other",
-      "git push --force",
-      "git push -f origin",
-      "git push -u origin HEAD",
-      "git -c remote.origin.push=other:refs/heads/feature/duplicate-invoice push",
-      "git --git-dir .git push origin other:feature/duplicate-invoice",
-      "git -c alias.p='push origin other:feature/duplicate-invoice' p"
-    ].each { assert_match(/push with a plain `git push`/, bash(_1), _1) }
-    ["git push", "git push origin", "git -C . push"].each { assert_equal :allowed, bash(_1), _1 }
   end
 
   def test_a_feature_flow_pushes_its_branch_by_name
@@ -845,7 +793,7 @@ class FlowGateTest < Minitest::Test
     assert_match(/never do them/, github("unresolve_review_thread", { "threadID" => "PRRT_fixed" }))
   end
 
-  # GitHub's own MCP server (as in the bot-review workflow) resolves threads with
+  # GitHub's own MCP server resolves threads with
   # pull_request_review_write, method resolve_thread; its other methods review.
   def test_github_mcp_resolve_thread_is_checked_as_resolving_is
     drafted!
