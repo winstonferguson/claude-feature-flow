@@ -113,7 +113,8 @@ The maintainer also acts at fixed points: `start feature` or `start fix`,
 
 ## What the hooks enforce
 
-`.claude/hooks/flow_gate.rb` is the gate. `.claude/settings.json` runs it on
+`.claude/hooks/flow_gate.rb` is the gate, with its parts in `flow_gate/`.
+`.claude/settings.json` runs it on
 each hook event through `flow_hook.sh`, which first checks the protected
 files. It runs in cloud sessions (Claude Code on the web) and keeps
 per-branch state in a git-ignored ledger.
@@ -224,7 +225,8 @@ instructions.
     .claude/skills/testing          which test layer asserts what
     .claude/agents/builder.md
     .claude/agents/reviewer.md
-    .claude/hooks/flow_gate.rb      the gate
+    .claude/hooks/flow_gate.rb      the gate: what it checks, and where it starts
+    .claude/hooks/flow_gate/        its parts: typed commands, reviews, GitHub, shell and file rules
     .claude/hooks/flow_hook.sh      runs the gate for each hook event
     .claude/hooks/flow_gate_test.rb
     .claude/hooks/sync_main.sh      keeps a cloud session's branch up with main
