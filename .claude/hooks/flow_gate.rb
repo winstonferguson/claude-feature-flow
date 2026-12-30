@@ -540,19 +540,21 @@ GH_API_READ_SWITCHES = %w[-i --include --paginate --slurp].freeze
 READY = "Marking the PR ready needs a ready 'full diff' review that covers the pushed commit: " \
         "run the reviewer with the Agent tool on the pushed files, then try again."
 
-# Reads a shell line; keeps no state.
+# Splits a shell line into commands, well enough to catch an agent's mistakes.
+# It isn't a shell: a command inside a double-quoted $(…) or a heredoc is
+# missed. What stops a push or merge to main is GitHub's rule on main.
 module Shell
   module_function
 
   def lone_issue_create?(command)
-    words, *rest = commands(command, nested: false)
+    words, *rest = commands(command)
     rest.empty? && words && File.basename(words.first) == "gh" && skip_options(words.drop(1), %w[-R --repo]).first(2) == %w[issue create]
   end
 
   # A lone gh api POST with fields to repos/{owner}/{repo}/issues and no read
   # flag but -H, so what it prints is the created issue's JSON, unfiltered.
   def lone_api_issue_create?(command)
-    words, *rest = commands(command, nested: false)
+    words, *rest = commands(command)
     return false unless rest.empty? && words && File.basename(words.first) == "gh" && words[1] == "api"
 
     call = gh_api_call(words.drop(2))
@@ -584,127 +586,22 @@ module Shell
     call
   end
 
-  # Each command in a shell line, as its words: the line's own, then those it
-  # runs through $(…), backticks or a heredoc fed to a shell, which bash runs
-  # inside double quotes too. nested: false gives only the line's own, whose
-  # output is what it prints.
-  def commands(command, nested: true)
-    top, inner, = scan(command)
-    top_level(top) + (nested ? inner.flat_map { commands(_1) } : [])
-  end
+  HEREDOC = /(?<!<)<<-?[ \t]*(['"]?)([\w-]+)\1([^\n]*)\n.*?^[ \t]*\2[ \t]*$/m
+  COMMENT_ESCAPE_OR_QUOTED = /(?<!\S)#[^\n]*|\\.|'[^']*'|"(?:\\.|[^"\\])*"/m
+  PLAIN_WORD = %r{\A[\w.,/=@{}\[\]:-]+\z}
 
-  SHELLS = %w[bash sh zsh].freeze
-  HEREDOC = /\G<<-?[ \t]*((?:'[^'\n]*'|"[^"\n]*"|\\.|[^\s;&|<>()'"\\])+)/
+  # Each command in a shell line, as its words. Heredoc bodies and comments are
+  # dropped. A quoted plain word loses its quotes; other quoted text becomes _,
+  # keeping a leading flag, as in "--field=body=two words".
+  def commands(command)
+    text = command.gsub(HEREDOC, '\3').gsub("\\\n", " ").gsub(COMMENT_ESCAPE_OR_QUOTED) do |part|
+      next "" if part.start_with?("#")
+      next part[1..] if part.start_with?("\\")
 
-  # Reads text from start as bash does: the line with comments dropped, each
-  # $(…) and backtick replaced by _ and each heredoc body by <<HEREDOC; the
-  # commands those run; and where it stopped, at the ) closing a $(…) when
-  # inner. In a heredoc body (body:) only $(…) and backticks count.
-  def scan(text, start = 0, inner: false, body: false)
-    line = +""
-    nested = []
-    heredocs = []
-    double = false
-    word_start = true
-    depth = 0
-    i = start
-    while i < text.size
-      c = text[i]
-      if c == "\\"
-        line << text[i, 2]
-        i += 2
-        word_start = false
-        next
-      elsif text[i, 2] == "$("
-        _, _, close = scan(text, i + 2, inner: true)
-        nested << text[(i + 2)...close]
-        line << "_"
-        i = close + 1
-        word_start = false
-        next
-      elsif c == "`"
-        close = closing_backtick(text, i)
-        # Inside backticks, bash drops the \ before \, ` and $.
-        nested << text[(i + 1)...close].gsub(/\\([\\`$])/, '\1')
-        line << "_"
-        i = close + 1
-        word_start = false
-        next
-      elsif body || double
-        double = false if c == '"' && !body
-        line << c
-        i += 1
-        next
-      elsif c == "#" && word_start
-        i = text.index("\n", i) || text.size
-        next
-      elsif c == "'"
-        close = text.index("'", i + 1) || i
-        line << text[i..close]
-        i = close + 1
-        word_start = false
-        next
-      elsif (i.zero? || text[i - 1] != "<") && (open = text.match(HEREDOC, i))
-        command = unwrap(line[/[^;&|\n(]*\z/].split).first.to_s
-        heredocs << { word: open[1], shell: SHELLS.include?(File.basename(command)) }
-        line << "<<HEREDOC"
-        i = open.end(0)
-        word_start = false
-        next
-      elsif c == "\n" && heredocs.any?
-        line << c
-        i = heredoc_bodies(text, i + 1, heredocs, nested)
-        heredocs.clear
-        word_start = true
-        next
-      elsif inner && c == ")" && depth.zero?
-        return [line, nested, i]
-      end
-
-      double = true if c == '"'
-      depth += 1 if c == "("
-      depth -= 1 if c == ")"
-      word_start = c.match?(/[\s;&|()]/)
-      line << c
-      i += 1
+      quoted = part[1...-1]
+      quoted.match?(PLAIN_WORD) ? quoted : "#{quoted[/\A-[\w-]*=?/]}_"
     end
-    [line, nested, text.size]
-  end
-
-  # Reads each heredoc's body from i, in order, adding the commands it runs
-  # to nested; returns where the line after the last body starts. Bash runs a
-  # body fed to a shell, and $(…) and backticks in one whose word is unquoted.
-  def heredoc_bodies(text, i, heredocs, nested)
-    heredocs.each do |heredoc|
-      word = heredoc[:word].gsub(/\\(.)|['"]/) { $1.to_s }
-      ending = text.match(/^[ \t]*#{Regexp.escape(word)}[ \t]*$/, i)
-      body = text[i...(ending ? ending.begin(0) : text.size)]
-      if heredoc[:shell] then nested << body
-      elsif !heredoc[:word].match?(/['"\\]/) then nested.concat(scan(body, body: true)[1])
-      end
-      i = ending ? ending.end(0) : text.size
-    end
-    i
-  end
-
-  def closing_backtick(text, open)
-    j = open + 1
-    j += text[j] == "\\" ? 2 : 1 while j < text.size && text[j] != "`"
-    j
-  end
-
-  # Each command in a line with no substitutions left, as its words.
-  def top_level(text)
-    text = text.gsub(/(['"])([\w.,\/=@{}\[\]-]+)\1/, '\2')
-    # Other quoted words become _, keeping a leading flag, as "--field=body=two words",
-    # so -H'Accept: x' stays one word. Empty quotes stay, to be removed below.
-    blank = ->(flag, rest) { "#{flag}#{rest.empty? ? "''" : "_"}" }
-    text = text.gsub(/'(-[\w-]*=?)?([^']*)'/) { blank.($1, $2) }.gsub(/"(-[\w-]*=?)?((?:\\.|[^"\\])*)"/) { blank.($1, $2) }
-    # Join unescaped line continuations before splitting commands.
-    text = text.gsub(/(?<!\\)((?:\\\\)*)\\\n/, '\1')
-    # Backslashes and empty quotes stuck to a word hide it, as ''-XPUT or \-XPUT.
-    text = text.delete("\\").gsub(/(?<=\S)(?:''|"")|(?:''|"")(?=\S)/, "")
-    text.split(/&&|\|\||[;|\n&()]/).map(&:split).map { unwrap(_1) }.reject(&:empty?)
+    text.split(/&&|\|\||[;|\n&()`]/).map { unwrap(_1.split) }.reject(&:empty?)
   end
 
   # Drops leading VAR=value, env, time, nice, command and bundle exec.
@@ -774,10 +671,8 @@ class Gate
   end
 
   # Shell commands are checked only for commits and pushes, gh writes and the
-  # commands config denies. Heredocs with a quoted delimiter and quoted
-  # strings are literal text, so a message that mentions a command isn't one,
-  # but a command in $(…) or backticks is checked, even inside double quotes.
-  # A quoted single word, like --label "ai-agent", is unquoted.
+  # commands config denies. Quoted text and heredocs are skipped, so a message
+  # that mentions a command isn't one.
   def bash(command)
     Shell.commands(command).each do |words|
       reason = segment(words)
