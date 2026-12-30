@@ -10,6 +10,9 @@ require "open3"
 require "tmpdir"
 require "fileutils"
 
+# The gate replies in UTF-8, whatever the machine's locale.
+Encoding.default_external = Encoding::UTF_8
+
 class FlowGateTest < Minitest::Test
   SOURCE = File.expand_path("..", __dir__) # this repo's .claude/
   SCRIPT = File.join(SOURCE, "hooks", "flow_gate.rb")
