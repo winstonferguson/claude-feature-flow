@@ -542,7 +542,7 @@ READY = "Marking the PR ready needs a ready 'full diff' review that covers the p
 
 # Splits a shell line into commands, well enough to catch an agent's mistakes.
 # It isn't a shell: a command inside a double-quoted $(…) or a heredoc is
-# missed. What stops a push or merge to main is GitHub's rule on main.
+# missed. GitHub's rule on main stops direct pushes to it, however written.
 module Shell
   module_function
 
