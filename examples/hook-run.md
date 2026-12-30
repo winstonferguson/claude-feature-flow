@@ -97,6 +97,6 @@ DENIED: Marking the PR ready needs a ready 'full diff' review that covers the pu
 **Coordinator:** merges (`merge_pull_request`)
 
 ```text
-DENIED: Merging and approving are the maintainer's steps; agents never do them. If a block names a way forward, take it and note the block in the PR notes. Otherwise stop and tell the maintainer. Never work around a block.
+DENIED: Merging, approving and resolving threads are the maintainer's steps; agents never do them. If a block names a way forward, take it and note the block in the PR notes. Otherwise stop and tell the maintainer. Never work around a block.
 ```
 

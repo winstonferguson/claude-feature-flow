@@ -152,9 +152,8 @@ class FlowGateTest < Minitest::Test
     push!
   end
 
-  # A fake gh first on the hook's PATH. It answers gh api lookups of Actions
-  # runs, review threads and a branch's PRs from @github, and fails as gh does
-  # when GitHub can't be reached or doesn't know the run or thread.
+  # A fake gh first on the hook's PATH. It answers gh api lookups of a branch's
+  # PRs from @github, and fails as gh does when GitHub can't be reached.
   FAKE_GH = <<~'RUBY'
     #!/usr/bin/env ruby
     require "json"
@@ -162,59 +161,32 @@ class FlowGateTest < Minitest::Test
     dir = File.dirname(__FILE__)
     abort "error connecting to api.github.com" if File.exist?(File.join(dir, "offline"))
     github = JSON.parse(File.read(File.join(dir, "github.json")))
-    abort "fake gh: only gh api is faked" unless ARGV.first == "api"
-    if ARGV[1] == "graphql"
-      id = ARGV.grep(/\Aid=/).first.to_s.delete_prefix("id=")
-      thread = github["threads"][id] or abort "gh: Could not resolve to a node with the global id of '#{id}'"
-      puts JSON.generate({ "data" => { "viewer" => { "login" => github["login"] }, "node" => thread } })
-    elsif (head = ARGV[1].to_s[%r{\Arepos/\{owner\}/\{repo\}/pulls\?state=all&head=\{owner\}:(.+)\z}, 1])
-      puts JSON.generate(github.fetch("prs", {}).fetch(URI.decode_www_form_component(head), []).map { { "number" => _1 } })
-    else
-      run = github["runs"][ARGV[1].to_s[%r{/actions/runs/(\d+)\z}, 1].to_s] or abort "gh: Not Found (HTTP 404)"
-      puts JSON.generate(run)
-    end
+    head = ARGV[1].to_s[%r{\Arepos/\{owner\}/\{repo\}/pulls\?state=all&head=\{owner\}:(.+)\z}, 1]
+    abort "fake gh: only a branch's PRs are faked" unless ARGV.first == "api" && head
+    puts JSON.generate(github["prs"].fetch(URI.decode_www_form_component(head), []).map { { "number" => _1 } })
   RUBY
 
   def fake_gh!
     @bin = Dir.mktmpdir("fake-gh")
     File.write(File.join(@bin, "gh"), FAKE_GH)
     FileUtils.chmod("+x", File.join(@bin, "gh"))
-    @github = { "login" => "flow-bot", "runs" => {}, "threads" => {} }
+    @github = { "prs" => {} }
     github_knows!
   end
 
   def github_knows! = File.write(File.join(@bin, "github.json"), JSON.generate(@github))
   def github_unreachable! = FileUtils.touch(File.join(@bin, "offline"))
 
-  # An Actions run on GitHub for the commit.
-  def run_on_github(id, sha)
-    @github["runs"][id.to_s] = { "id" => id, "head_sha" => sha, "status" => "completed", "conclusion" => "failure" }
-    github_knows!
-  end
-
-  # A review thread on GitHub: a reviewer's comment, then the replies, as [login, body].
-  def thread_on_github(id, replies = [], branch: "feature/duplicate-invoice")
-    comments = [["coderabbitai", "This loses the copy's name."], *replies].map { { "author" => { "login" => _1 }, "body" => _2 } }
-    @github["threads"][id] = { "isResolved" => false, "pullRequest" => { "number" => 3, "headRefName" => branch },
-                               "comments" => { "nodes" => comments } }
-    github_knows!
-  end
-
   # A PR on GitHub from the branch.
   def pr_on_github(number, branch)
-    (@github["prs"] ||= {})[branch] = [number]
+    @github["prs"][branch] = [number]
     github_knows!
   end
-
-  def rerun(run_id, method: "rerun_failed_jobs", agent: nil) =
-    github("actions_run_trigger", { "method" => method, "owner" => "owner", "repo" => "repo", "run_id" => run_id }, agent: agent)
-
-  def resolve(thread, agent: nil) = github("resolve_review_thread", { "threadID" => thread }, agent: agent)
 
   # --- size ----------------------------------------------------------------
 
   # The gate only shrinks: when a change makes it shorter, lower this to match.
-  MAX_LINES = 1139
+  MAX_LINES = 1049
 
   def test_the_gate_stays_within_its_size_cap
     lines = File.foreach(SCRIPT).count
@@ -683,141 +655,28 @@ class FlowGateTest < Minitest::Test
     end
   end
 
-  # --- re-running CI ------------------------------------------------------
+  # --- the maintainer's: CI re-runs and resolving threads --------------------
 
-  def test_the_flow_re_runs_the_failed_jobs_of_its_pushed_commit_once
+  def test_re_running_ci_is_refused_and_left_to_the_maintainer
     drafted!
-    pushed = git("rev-parse", "HEAD")
-    run_on_github(101, pushed)
-    run_on_github(102, pushed)
-    assert_match(/already re-run once.*the maintainer/, bash("gh run rerun 101 --failed && gh run rerun 102 --failed"), "two re-runs in one command")
-    assert_empty ledger.fetch("reruns", [])
-    assert_equal :allowed, rerun(101)
-    assert_equal [pushed], ledger["reruns"]
-
-    assert_match(/already re-run once.*the maintainer/, rerun(101))
-    assert_match(/already re-run once.*the maintainer/, bash("gh run rerun 102 --failed"), "another run of the same commit")
-
-    write("app/models/part.rb", "# fixed\n")
-    commit!("Fix")
-    git("push", "--quiet")
-    run_on_github(103, git("rev-parse", "HEAD"))
-    assert_equal :allowed, bash("gh run rerun 103 --failed")
-    assert_match(/already re-run once.*the maintainer/, rerun(103))
-  end
-
-  def test_only_runs_of_the_pushed_commit_can_be_re_run
-    drafted!
-    run_on_github(201, git("rev-parse", "main"))
-    assert_match(/not this branch's pushed commit/, rerun(201))
-    assert_match(/not this branch's pushed commit/, bash("gh run rerun 201 --failed"))
-
-    write("app/models/part.rb", "# not pushed\n")
-    commit!("Unpushed")
-    run_on_github(202, git("rev-parse", "HEAD"))
-    assert_match(/not this branch's pushed commit/, rerun(202), "a commit not yet pushed")
-    assert_empty ledger.fetch("reruns", [])
-  end
-
-  def test_only_the_flow_agent_re_runs
-    drafted!
-    run_on_github(101, git("rev-parse", "HEAD"))
-    assert_match(/Only the main session writes to GitHub/, rerun(101, agent: "builder"))
-    assert_match(/Only the main session writes to GitHub/, bash("gh run rerun 101 --failed", agent: "reviewer"))
-    say("stop flow")
-    assert_match(/No active flow/, rerun(101))
-    assert_match(/No active flow/, bash("gh run rerun 101 --failed"))
-  end
-
-  def test_other_ways_to_trigger_a_run_stay_refused
-    drafted!
-    run_on_github(101, git("rev-parse", "HEAD"))
-    %w[run_workflow rerun_workflow_run cancel_workflow_run delete_workflow_run_logs].each do |method|
-      assert_match(/Only the failed jobs of the pushed commit can be re-run/, rerun(101, method: method), method)
+    %w[rerun_failed_jobs rerun_workflow_run run_workflow cancel_workflow_run].each do |method|
+      assert_match(/CI re-runs are the maintainer's/, github("actions_run_trigger", { "method" => method, "run_id" => 101 }), method)
     end
-    ["gh run rerun 101", "gh run rerun 101 --job 5", "gh run rerun 101 --failed -j 5", "gh run rerun --failed",
-     "gh run rerun 101 --failed --job=5", "gh run rerun 101 --failed --failed=false", "gh run ''rerun 101"].each do |command|
-      assert_match(/Only the failed jobs of the pushed commit can be re-run/, bash(command), command)
-    end
-    assert_empty ledger.fetch("reruns", [])
-  end
-
-  def test_a_re_run_is_refused_when_github_cant_answer
-    drafted!
-    assert_match(/Couldn't check run 404 on GitHub \(gh: Not Found \(HTTP 404\)\)/, rerun(404))
-    run_on_github(101, git("rev-parse", "HEAD"))
-    github_unreachable!
-    assert_match(/Couldn't check run 101 on GitHub \(error connecting to api.github.com\)/, rerun(101))
-    assert_match(/Couldn't check run 101 on GitHub/, bash("gh run rerun 101 --failed"))
-    assert_empty ledger.fetch("reruns", [])
-  end
-
-  # --- resolving review threads ---------------------------------------------
-
-  def test_the_flow_resolves_a_thread_it_answered_with_the_fixing_commit
-    drafted!
-    fix = git("rev-parse", "HEAD")
-    thread_on_github("PRRT_short", [["flow-bot", "Fixed in #{fix[0, 7]}."]])
-    thread_on_github("PRRT_url", [["coderabbitai", "Still there?"], ["flow-bot", "Done: https://github.com/owner/repo/commit/#{fix}"]])
-    assert_equal :allowed, resolve("PRRT_short")
-    assert_equal :allowed, resolve("PRRT_url")
-  end
-
-  def test_a_thread_without_a_reply_naming_a_commit_on_the_pr_stays_unresolvable
-    drafted!
-    fix = git("rev-parse", "HEAD")
-    write("app/models/part.rb", "# not pushed\n")
-    commit!("Unpushed")
-    {
-      "PRRT_none" => [],
-      "PRRT_words" => [["flow-bot", "Won't fix: the copy keeps its name."]],
-      "PRRT_other_account" => [["maintainer", "Fixed in #{fix[0, 7]}."]],
-      "PRRT_main" => [["flow-bot", "Fixed in #{git('rev-parse', '--short', 'main')}."]],
-      "PRRT_unpushed" => [["flow-bot", "Fixed in #{git('rev-parse', '--short', 'HEAD')}."]],
-      "PRRT_unknown" => [["flow-bot", "Fixed in deadbee."]]
-    }.each do |thread, replies|
-      thread_on_github(thread, replies)
-      assert_match(/no reply from flow-bot naming a commit on this PR's pushed branch.*Reply on the thread with the commit that fixes it/,
-                   resolve(thread), thread)
+    ["gh run rerun 101", "gh run rerun 101 --failed", "gh run ''rerun 101"].each do |command|
+      assert_match(/CI re-runs are the maintainer's/, bash(command), command)
     end
   end
 
-  def test_only_threads_on_the_flows_pr_are_resolved_by_the_flow_agent
+  # GitHub's own MCP server resolves threads with pull_request_review_write.
+  def test_resolving_threads_is_refused
     drafted!
-    reply = [["flow-bot", "Fixed in #{git('rev-parse', '--short', 'HEAD')}."]]
-    thread_on_github("PRRT_elsewhere", reply, branch: "feature/other")
-    assert_match(/isn't on this branch's PR/, resolve("PRRT_elsewhere"))
-
-    thread_on_github("PRRT_fixed", reply)
-    assert_match(/Only the main session writes to GitHub/, resolve("PRRT_fixed", agent: "builder"))
-    assert_match(/never do them/, github("unresolve_review_thread", { "threadID" => "PRRT_fixed" }))
-  end
-
-  # GitHub's own MCP server resolves threads with
-  # pull_request_review_write, method resolve_thread; its other methods review.
-  def test_github_mcp_resolve_thread_is_checked_as_resolving_is
-    drafted!
-    thread_on_github("PRRT_fixed", [["flow-bot", "Fixed in #{git('rev-parse', '--short', 'HEAD')}."]])
-    thread_on_github("PRRT_none")
-    review_write = lambda do |method, thread, agent: nil|
-      github("pull_request_review_write", { "method" => method, "threadId" => thread, "owner" => "owner", "repo" => "repo",
-                                            "pullNumber" => 3, "event" => "APPROVE" }, agent: agent)
+    %w[resolve_review_thread unresolve_review_thread].each do |tool|
+      assert_match(/resolving threads.*never do them/, github(tool, { "threadID" => "PRRT_1" }), tool)
     end
-    assert_equal :allowed, review_write.("resolve_thread", "PRRT_fixed")
-    assert_match(/no reply from flow-bot naming a commit on this PR's pushed branch/, review_write.("resolve_thread", "PRRT_none"))
-    assert_match(/Only the main session writes to GitHub/, review_write.("resolve_thread", "PRRT_fixed", agent: "builder"))
-    %w[create submit_pending delete_pending unresolve_thread].each do |method|
-      assert_match(/never do them/, review_write.(method, "PRRT_fixed"), method)
+    %w[resolve_thread unresolve_thread create submit_pending].each do |method|
+      assert_match(/never do them/, github("pull_request_review_write", { "method" => method, "threadId" => "PRRT_1" }), method)
     end
-  end
-
-  def test_resolving_is_refused_when_github_cant_answer
-    drafted!
-    assert_match(/Couldn't check thread PRRT_missing on GitHub \(gh: Could not resolve/, resolve("PRRT_missing"))
-    thread_on_github("PRRT_fixed", [["flow-bot", "Fixed in #{git('rev-parse', '--short', 'HEAD')}."]])
-    github_unreachable!
-    assert_match(/Couldn't check thread PRRT_fixed on GitHub \(error connecting to api.github.com\)/, resolve("PRRT_fixed"))
-    assert_match(/if it has none yet, and leave it for the maintainer to resolve/, resolve("PRRT_fixed"))
+    assert_equal :allowed, github("add_reply_to_pull_request_comment", { "commentId" => 1, "body" => "Fixed." })
   end
 
   # --- gh api ---------------------------------------------------------------

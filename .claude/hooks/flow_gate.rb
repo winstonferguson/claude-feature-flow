@@ -14,16 +14,13 @@
 #    commit while any such path is staged, changed or untracked.
 # 5. GitHub writes other than: commenting on any issue, editing the flow's own
 #    issue and the issues the flow created, creating issues labelled ai-agent,
-#    opening a draft PR, updating the PR, replying on review threads,
-#    re-running the failed jobs of the pushed commit once, and resolving a
-#    thread answered with a commit that fixes it. Merging and approving are
-#    always refused. gh api writes are refused but for those gh pr and gh
+#    opening a draft PR, updating the PR, and replying on review threads.
+#    Merging, approving, resolving threads and re-running CI are always
+#    refused. gh api writes are refused but for those gh pr and gh
 #    issue would make, as cloud sessions have no GraphQL, which those need: a
 #    draft PR, a PR's title or body, an ai-agent issue, the flow's issues,
 #    issue comments and review-thread replies, each field a key=value the hook
-#    can read. Reads, including Actions runs,
-#    jobs and logs, are allowed. To check a re-run or a thread, the hook looks
-#    it up with gh api, and refuses when GitHub can't answer.
+#    can read. Reads, including Actions runs, jobs and logs, are allowed.
 # 6. Marking the PR ready, or opening a non-draft one, until a ready
 #    "full diff" verdict covers the pushed commit.
 #
@@ -106,16 +103,6 @@ module Git
     ok ? out : nil
   end
 
-  # True when the commit is on the pushed branch and not on a protected one,
-  # locally or as last fetched.
-  def pushed_fix?(ref)
-    pushed = pushed_commit
-    sha, ok = run("rev-parse", "--verify", "--quiet", "#{ref}^{commit}")
-    return false unless pushed && ok && run("merge-base", "--is-ancestor", sha, pushed).last
-
-    PROTECTED.flat_map { ["refs/heads/#{_1}", "refs/remotes/origin/#{_1}"] }.none? { run("merge-base", "--is-ancestor", sha, _1).last }
-  end
-
   # A fingerprint of the working tree's content, staged or not, ignoring the
   # ledgers. Same content gives the same value, whatever has been committed.
   def tree
@@ -154,7 +141,7 @@ class Ledger
   def self.start(mode, slug, branch, issue)
     new(path_for(branch), {
       "feature" => slug, "mode" => mode, "branch" => branch, "issue" => issue, "active" => true,
-      "approvals" => [], "verdicts" => [], "pending" => nil, "created_issues" => [], "reruns" => [], "log" => []
+      "approvals" => [], "verdicts" => [], "pending" => nil, "created_issues" => [], "log" => []
     })
   end
 
@@ -167,7 +154,6 @@ class Ledger
   def issue = data["issue"]
   def approved?(name) = data["approvals"].any? { _1["name"] == name }
   def created_issues = data.fetch("created_issues", [])
-  def reruns = data.fetch("reruns", [])
 
   def last_full_diff = data["verdicts"].reverse.find { _1["checked"] == "full diff" }
 
@@ -229,24 +215,6 @@ module GitHub
   rescue JSON::ParserError
     raise Unreachable, "gh's answer wasn't JSON"
   end
-
-  # The commit an Actions run ran on.
-  def run_commit(repo, id) = api("repos/#{repo}/actions/runs/#{id}")["head_sha"]
-
-  THREAD = <<~GRAPHQL
-    query($id: ID!) {
-      viewer { login }
-      node(id: $id) {
-        ... on PullRequestReviewThread {
-          pullRequest { headRefName }
-          comments(first: 100) { nodes { author { login } body } }
-        }
-      }
-    }
-  GRAPHQL
-
-  # The signed-in login, and the thread's PR branch and comments.
-  def thread(id) = api("graphql", "-f", "query=#{THREAD}", "-f", "id=#{id}").fetch("data")
 
   # The number of a PR from the branch, open or not, or nil. gh fills in
   # {owner} and {repo} from the folder's remote.
@@ -514,7 +482,6 @@ def handle_pre_tool_use(input)
     elsif tool == "Bash" then gate.bash(tool_input["command"].to_s)
     end
 
-  record_rerun(ledger, gate.rerun) if reason.nil? && gate.rerun
   Out.allow unless reason
   if ledger
     ledger.log("blocked", "#{tool}: #{reason}", input["agent_type"].to_s)
@@ -523,27 +490,17 @@ def handle_pre_tool_use(input)
   Out.deny("#{reason} #{BLOCKED_NOTE}")
 end
 
-def record_rerun(ledger, commit)
-  ledger.data["reruns"] = ledger.reruns | [commit]
-  ledger.log("rerun", "failed jobs of #{commit}")
-  ledger.save
-end
-
-MERGE = "Merging and approving are the maintainer's steps; agents never do them."
+MERGE = "Merging, approving and resolving threads are the maintainer's steps; agents never do them."
 
 # GitHub tools that only read, such as get_me, list_commits, pull_request_read
 # or actions_list.
 GITHUB_READ = /\A(get|list|search)(_|\z)|_read\z|\Aactions_(get|list)\z/i
 
 GITHUB_WRITES = "Agents may comment on any issue, edit the flow's own issue and the issues the flow created, " \
-                "create issues labelled ai-agent, open a draft PR, update the PR, reply on its review threads, " \
-                "re-run the failed jobs of the pushed commit once and resolve threads answered with the commit " \
-                "that fixes them; nothing else on GitHub."
+                "create issues labelled ai-agent, open a draft PR, update the PR and reply on its review threads; " \
+                "nothing else on GitHub. CI re-runs are the maintainer's: ask for one."
 
 NEEDS_AI_LABEL = "A new issue needs the ai-agent label. #{GITHUB_WRITES}"
-
-RERUN_ONLY = "Only the failed jobs of the pushed commit can be re-run: actions_run_trigger with " \
-             "rerun_failed_jobs, or gh run rerun <id> --failed."
 
 GH_API_WRITES = "This gh api write is refused, as the gate can't check it. The gh api writes allowed are those " \
                 "gh pr and gh issue make, for sessions without GraphQL: POST repos/{owner}/{repo}/pulls with " \
@@ -554,7 +511,7 @@ GH_API_WRITES = "This gh api write is refused, as the gate can't check it. The g
                 "placeholders, so gh fills in this repository. " \
                 "Give each field as its own -f or -F key=value with the key outside any quotes (a long body as " \
                 "-F body=@<file>); no --input. Other writes go through the GitHub MCP tools or gh subcommands " \
-                "(gh pr, gh issue, gh run rerun --failed). gh api reads (an endpoint with --jq, --header, --paginate " \
+                "(gh pr, gh issue). gh api reads (an endpoint with --jq, --header, --paginate " \
                 "and the like; no method or fields) are allowed."
 
 # A gh api write's endpoint: this repository, through gh's own placeholders.
@@ -771,9 +728,6 @@ module Shell
 end
 
 class Gate
-  # The commit whose failed jobs this call re-runs, to record once it's allowed.
-  attr_reader :rerun
-
   def initialize(ledger, branch, agent, session = "")
     @ledger = ledger
     @branch = branch
@@ -802,8 +756,7 @@ class Gate
 
   def github(name, input)
     return nil if name.match?(GITHUB_READ)
-    resolving = name == "resolve_review_thread" || (name == "pull_request_review_write" && input["method"] == "resolve_thread")
-    return MERGE if name.match?(/merge|review/i) && name != "add_reply_to_pull_request_comment" && !resolving
+    return MERGE if name.match?(/merge|review/i) && name != "add_reply_to_pull_request_comment"
     return "Only the main session writes to GitHub. #{GITHUB_WRITES}" unless main_session?
     return "No active flow on this branch. #{GITHUB_WRITES}" unless @ledger&.active?
 
@@ -811,10 +764,6 @@ class Gate
     when "create_pull_request" then input["draft"] == true ? nil : ready_pr
     when "update_pull_request" then input["draft"] == false ? ready_pr : nil
     when "add_reply_to_pull_request_comment" then nil
-    when "resolve_review_thread" then fixed_thread(input["threadID"].to_s)
-    when "pull_request_review_write" then fixed_thread(input["threadId"].to_s)
-    when "actions_run_trigger"
-      input["method"] == "rerun_failed_jobs" ? rerun_failed("#{input['owner']}/#{input['repo']}", input["run_id"].to_s) : RERUN_ONLY
     when "issue_write"
       if input["method"] == "create"
         Array(input["labels"]).include?("ai-agent") ? nil : NEEDS_AI_LABEL
@@ -840,40 +789,6 @@ class Gate
   end
 
   private
-
-  # Allows one re-run of the failed jobs per pushed commit.
-  def rerun_failed(repo, id)
-    return RERUN_ONLY unless id.match?(/\A\d+\z/)
-
-    pushed = Git.pushed_commit
-    commit = GitHub.run_commit(repo, id)
-    return "Run #{id} is for commit #{commit.to_s[0, 7]}, not this branch's pushed commit; only its runs can be re-run." unless pushed && commit == pushed
-    return "The failed jobs of #{commit[0, 7]} were already re-run once; another re-run is the maintainer's. Tell the maintainer." if @ledger.reruns.include?(commit) || @rerun == commit
-
-    @rerun = commit
-    nil
-  rescue GitHub::Unreachable => e
-    "Couldn't check run #{id} on GitHub (#{e.message}), so it isn't re-run."
-  end
-
-  # A thread on this branch's PR, answered by the signed-in account with a
-  # commit on the pushed branch and not on main.
-  def fixed_thread(id)
-    data = GitHub.thread(id)
-    thread = data["node"] || {}
-    return "Thread #{id} isn't on this branch's PR, so it can't be resolved." unless thread.dig("pullRequest", "headRefName") == @branch
-
-    login = data.dig("viewer", "login")
-    replies = thread.dig("comments", "nodes").to_a.select { _1.dig("author", "login") == login }
-    return nil if replies.any? { |reply| reply["body"].to_s.scan(/\b\h{7,40}\b/).any? { Git.pushed_fix?(_1.downcase) } }
-
-    "Thread #{id} has no reply from #{login} naming a commit on this PR's pushed branch (and not on main), so it " \
-      "can't be resolved. Reply on the thread with the commit that fixes it, then resolve it."
-  rescue GitHub::Unreachable => e
-    "Couldn't check thread #{id} on GitHub (#{e.message}), so it isn't resolved. Sessions without GraphQL can't " \
-      "resolve threads: reply on the thread with the commit that fixes it, if it has none yet, and leave it for " \
-      "the maintainer to resolve."
-  end
 
   # The flow's own issue, or one it created.
   def editable_issue?(number)
@@ -946,16 +861,11 @@ class Gate
     return gh_api([action, *rest].compact) if group == "api"
     return GH_OPTIONS_FIRST if !%w[pr issue].include?(group) && action.to_s.start_with?("-")
     return nil if group.nil? || GH_READS.include?(action)
-    return GH_UNCHECKED unless %w[pr issue].include?(group) || [group, action] == %w[run rerun]
+    return GH_UNCHECKED unless %w[pr issue].include?(group)
     return "Only the main session writes to GitHub. #{GITHUB_WRITES}" unless main_session?
     return "No active flow on this branch. #{GITHUB_WRITES}" unless @ledger&.active?
 
-    if group == "run"
-      id = (rest - ["--failed"]).first.to_s
-      return RERUN_ONLY unless rest.size == 2 && rest.include?("--failed")
-
-      return rerun_failed("{owner}/{repo}", id)
-    elsif group == "pr"
+    if group == "pr"
       return ready_pr if action == "ready" || (action == "create" && !rest.intersect?(%w[--draft -d]))
       return nil if %w[create edit comment].include?(action)
     elsif action == "create"
