@@ -211,6 +211,16 @@ class FlowGateTest < Minitest::Test
 
   def resolve(thread, agent: nil) = github("resolve_review_thread", { "threadID" => thread }, agent: agent)
 
+  # --- size ----------------------------------------------------------------
+
+  # The gate only shrinks: when a change makes it shorter, lower this to match.
+  MAX_LINES = 1168
+
+  def test_the_gate_stays_within_its_size_cap
+    lines = File.foreach(SCRIPT).count
+    assert_operator lines, :<=, MAX_LINES, "flow_gate.rb is #{lines} lines, over its cap of #{MAX_LINES}. Cut a rule; don't raise the cap."
+  end
+
   # --- local sessions ------------------------------------------------------
 
   def test_local_sessions_are_only_checked_for_where_commits_land
