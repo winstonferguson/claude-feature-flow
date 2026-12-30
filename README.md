@@ -153,8 +153,10 @@ not running services.
   resolving threads and re-running CI are the maintainer's.
 - **`gh` in cloud sessions.** Cloud sessions have no GraphQL, which `gh pr`
   and `gh issue` need. Agents write through the GitHub MCP tools, or through
-  the `gh api` calls the gate can read. Commands inside `$(…)` and
-  backticks are checked too.
+  the `gh api` calls the gate can read.
+- **Shell commands.** A short check finds `git commit`, `git push`, `gh` and
+  denied commands on the line. It catches mistakes, not disguises: a command
+  inside a double-quoted `$(…)` or a heredoc is missed.
 - **Ready.** A PR can leave draft only when a ready `full diff` verdict
   matches the content of the pushed commit.
 - **Denied commands.** Deploy and production tools are listed in
