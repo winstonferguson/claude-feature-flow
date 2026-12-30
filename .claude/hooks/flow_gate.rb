@@ -689,11 +689,11 @@ class Gate
     (!@ledger.issue.nil? && number == @ledger.issue) || @ledger.created_issues.include?(number)
   end
 
-  # The session's own scratchpad: /tmp/claude-<uid>/<project>/<session id>/scratchpad/.
+  # The session's scratchpad: /tmp/claude-<uid>/, then s/<number> or <project>/<session id>, then /scratchpad/.
   def scratchpad?(full)
     return false if @session.empty?
 
-    full.match?(%r{\A(/private)?/tmp/claude-#{Process.uid}/[^/]+/#{Regexp.escape(@session)}/scratchpad/})
+    full.match?(%r{\A(/private)?/tmp/claude-#{Process.uid}/(s/\d+|[^/]+/#{Regexp.escape(@session)})/scratchpad/})
   end
 
   def ready_pr
