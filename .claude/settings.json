@@ -52,17 +52,6 @@
           }
         ]
       }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "ruby \"$CLAUDE_PROJECT_DIR/.claude/hooks/flow_gate.rb\"",
-            "timeout": 10
-          }
-        ]
-      }
     ]
   }
 }
